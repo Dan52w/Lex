@@ -33,6 +33,17 @@ public interface PlantillaService {
     void desactivar(Integer id);
 
     /**
+     * Duplica una plantilla visible (global o de la propia firma) como
+     * plantilla editable de la firma del administrador, con nombre
+     * «&lt;nombre&gt; (copia)» (sufijo numérico si choca), activa y con la
+     * descripción heredada. Solo ADMINISTRADOR (y SUPER_ADMIN, que al no
+     * tener firma copia en el mismo alcance del original); ABOGADO y
+     * CLIENTE reciben 403 y una plantilla no visible, 404 neutro. Así el
+     * admin de cada firma puede ajustar una global sin tocar la global.
+     */
+    PlantillaResponseDTO duplicar(Integer id);
+
+    /**
      * Genera el .docx de la plantilla relleno con los datos del caso,
      * lo guarda como documento del caso y devuelve su registro para
      * mostrarlo y descargarlo por la vía existente.

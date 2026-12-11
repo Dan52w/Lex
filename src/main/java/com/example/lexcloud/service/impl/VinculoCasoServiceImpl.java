@@ -255,24 +255,32 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
         // de su firma (esta vía no pasa por verificarAccesoACaso).
         contextoSeguridad.exigirPersonalDeFirma();
         // C8: la rama global (pendientes de TODAS las firmas) desaparece.
-        // Si la firma del usuario es resoluble, ve los pendientes de su firma.
-        // M26: si NO es resoluble (personal sin registro de abogado), ve los
-        // pendientes de los casos en los que tiene un vínculo AUTORIZADO;
-        // no se lanza 403: ese perfil accede por vínculo autorizado.
         // V5: el súper admin es la única excepción a C8: ve los pendientes
         // de todas las firmas (variante global del repositorio).
+        // Endurecido el 11-dic-2026: los pendientes de TODA la firma solo
+        // los ve su administrador (el DTO trae título del caso y datos del
+        // cliente). El resto del personal ve solo los pendientes de casos
+        // en los que tiene vínculo AUTORIZADO (findPendientesPorPersona,
+        // antes reservada a quien no tenía firma resoluble): son los casos
+        // a los que ya tiene acceso, sin filtrar casos de colegas.
         if (contextoSeguridad.esSuperAdmin()) {
             return vinculoCasoMapper.toResponseList(
                     vinculoCasoRepository.findPendientesAutorizacion(Paginacion.crear(page, size)));
         }
-        return contextoSeguridad.idFirmaAutenticada()
-                .map(firmaId -> vinculoCasoMapper.toResponseList(
-                        vinculoCasoRepository.findPendientesAutorizacionPorFirma(
-                                firmaId, Paginacion.crear(page, size))))
-                .orElseGet(() -> vinculoCasoMapper.toResponseList(
-                        vinculoCasoRepository.findPendientesPorPersona(
-                                contextoSeguridad.idPersonaAutenticada(),
-                                Paginacion.crear(page, size))));
+        if (contextoSeguridad.esAdmin()) {
+            return contextoSeguridad.idFirmaAutenticada()
+                    .map(firmaId -> vinculoCasoMapper.toResponseList(
+                            vinculoCasoRepository.findPendientesAutorizacionPorFirma(
+                                    firmaId, Paginacion.crear(page, size))))
+                    // Bootstrap sin firma: global, como en el resto de guardas.
+                    .orElseGet(() -> vinculoCasoMapper.toResponseList(
+                            vinculoCasoRepository.findPendientesAutorizacion(
+                                    Paginacion.crear(page, size))));
+        }
+        return vinculoCasoMapper.toResponseList(
+                vinculoCasoRepository.findPendientesPorPersona(
+                        contextoSeguridad.idPersonaAutenticada(),
+                        Paginacion.crear(page, size)));
     }
 
     @Override

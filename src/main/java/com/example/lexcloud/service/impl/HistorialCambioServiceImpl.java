@@ -74,6 +74,25 @@ public class HistorialCambioServiceImpl implements HistorialCambioService {
     }
 
     @Override
+    @Transactional
+    public void registrarEnCaso(Caso caso, String descripcion) {
+        if (caso == null || caso.getId() == null) {
+            throw new IllegalArgumentException("Debe indicar el caso del historial.");
+        }
+        if (descripcion == null || descripcion.isBlank()) {
+            throw new IllegalArgumentException("La descripción del historial es obligatoria.");
+        }
+        Historial_Cambio historial = new Historial_Cambio();
+        historial.setCaso(caso);
+        // Autor: la persona autenticada, nunca un id del cliente.
+        historial.setPersona(personaRepository.findById(contextoSeguridad.idPersonaAutenticada())
+                .orElseThrow(() -> new EntityNotFoundException("Persona no encontrada")));
+        historial.setDescripcion(descripcion);
+        historial.setFecha(LocalDate.now(ZONA_HORARIA));
+        historialRepository.save(historial);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public List<HistorialCambioResponseDTO> listarPorCaso(Integer idCaso) {
         return listarPorCaso(idCaso, 0, Paginacion.TAMANO_POR_DEFECTO);

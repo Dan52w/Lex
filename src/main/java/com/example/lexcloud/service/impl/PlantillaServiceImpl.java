@@ -234,6 +234,61 @@ public class PlantillaServiceImpl implements PlantillaService {
                 "Plantilla desactivada: " + plantilla.getNombre());
     }
 
+
+    @Override
+    @Transactional
+    public PlantillaResponseDTO duplicar(Integer id) {
+        contextoSeguridad.exigirPersonalDeFirma();
+        exigirAdmin();
+        // Visible para mí (global o de mi firma; súper admin: cualquiera).
+        // Otra firma o inexistente: 404 neutro, como la lectura.
+        PlantillaDocumento origen = cargarVisible(id);
+
+        // Destino: la firma del administrador. El súper admin (y el
+        // bootstrap) no tienen firma propia: la copia queda en el mismo
+        // alcance del original (global -> global, firma -> esa firma).
+        Integer idFirmaDestino = esGlobal()
+                ? origen.getIdFirma()
+                : contextoSeguridad.idFirmaAutenticadaRequerida();
+
+        PlantillaDocumento copia = new PlantillaDocumento();
+        copia.setNombre(nombreCopiaLibre(origen.getNombre(), idFirmaDestino));
+        copia.setDescripcion(origen.getDescripcion());
+        copia.setContenido(origen.getContenido());
+        copia.setIdFirma(idFirmaDestino);
+        copia.setActivo(true);
+        PlantillaDocumento guardada = plantillaRepository.save(copia);
+
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_PLANTILLA_CREADA,
+                "PLANTILLA", guardada.getId(), idFirmaDestino,
+                "Plantilla duplicada desde «" + origen.getNombre() + "» (id "
+                        + origen.getId() + ") como «" + guardada.getNombre() + "»"
+                        + (idFirmaDestino == null ? " (global)" : " (firma " + idFirmaDestino + ")"));
+        return aResponse(guardada);
+    }
+
+    /**
+     * Nombre libre para la copia en el alcance destino: «&lt;nombre&gt;
+     * (copia)», y si choca «(copia 2)», «(copia 3)»... La unicidad se
+     * comprueba con la misma consulta del crear/editar (sin distinción de
+     * mayúsculas); el nombre se recorta para no superar los 150 caracteres
+     * de la columna.
+     */
+    private String nombreCopiaLibre(String nombreOrigen, Integer idFirmaDestino) {
+        String base = nombreOrigen == null ? "Plantilla" : nombreOrigen.trim();
+        for (int intento = 1; intento <= 100; intento++) {
+            String sufijo = intento == 1 ? " (copia)" : " (copia " + intento + ")";
+            String candidato = base.length() + sufijo.length() > 150
+                    ? base.substring(0, 150 - sufijo.length()).trim() + sufijo
+                    : base + sufijo;
+            if (plantillaRepository.contarDuplicadas(candidato, idFirmaDestino, null) == 0) {
+                return candidato;
+            }
+        }
+        throw new IllegalStateException(
+                "Ya existen demasiadas copias de esta plantilla en este alcance.");
+    }
+
     // =========================================================================
     // Generación desde un caso
     // =========================================================================
@@ -284,7 +339,11 @@ public class PlantillaServiceImpl implements PlantillaService {
                     new DocumentoRequestDTO(idCaso, nombreDocumento,
                             "Generado desde la plantilla «" + plantilla.getNombre() + "».",
                             tipo.getId(), firma.getNit()),
-                    ruta, docx.length);
+                    ruta, docx.length,
+                    // Historial visible del caso, misma transacción que el
+                    // registro (lo escribe DocumentoService.guardar).
+                    "Documento generado desde plantilla: " + plantilla.getNombre()
+                            + " — " + nombreDocumento);
             // Fail-closed, misma transacción que el registro.
             auditoriaService.registrar(AuditoriaSeguridadService.ACCION_DOCUMENTO_GENERADO,
                     "DOCUMENTO", generado.id(), firma.getId(),

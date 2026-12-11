@@ -11,6 +11,7 @@ import com.example.lexcloud.repositorios.TipoDocumento_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.service.DocumentoService;
 import com.example.lexcloud.service.FileStorageService;
+import com.example.lexcloud.service.HistorialCambioService;
 import com.example.lexcloud.util.Paginacion;
 import com.example.lexcloud.util.Validaciones;
 import jakarta.persistence.EntityNotFoundException;
@@ -34,24 +35,28 @@ public class DocumentoServiceImpl implements DocumentoService {
     private final DocumentoMapper documentoMapper;
     private final FileStorageService fileStorageService;
     private final ContextoSeguridad contextoSeguridad;
+    private final HistorialCambioService historialCambioService;
 
     public DocumentoServiceImpl(Documento_Repository documentoRepository,
                                 Caso_Repository casoRepository,
                                 TipoDocumento_Repository tipoDocumentoRepository,
                                 DocumentoMapper documentoMapper,
                                 FileStorageService fileStorageService,
-                                ContextoSeguridad contextoSeguridad) {
+                                ContextoSeguridad contextoSeguridad,
+                                HistorialCambioService historialCambioService) {
         this.documentoRepository = documentoRepository;
         this.casoRepository = casoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
         this.documentoMapper = documentoMapper;
         this.fileStorageService  = fileStorageService;
         this.contextoSeguridad = contextoSeguridad;
+        this.historialCambioService = historialCambioService;
     }
 
     @Override
     @Transactional
-    public DocumentoResponseDTO guardar(DocumentoRequestDTO request, String direccionArchivo, long pesoEnBytes) {
+    public DocumentoResponseDTO guardar(DocumentoRequestDTO request, String direccionArchivo, long pesoEnBytes,
+                                        String descripcionHistorial) {
         // M22: validaciones de entrada del servicio (no se confía solo en el
         // controlador: la subida ya ocurrió cuando se llega aquí, así que
         // cualquier rechazo debe ser compensado por el llamador borrando el
@@ -114,6 +119,13 @@ public class DocumentoServiceImpl implements DocumentoService {
         // save falla, el controlador compensa borrando el archivo subido.
         Documento documentoGuardado = documentoRepository.save(documento);
 
+        // Historial visible del caso (11-dic-2026), misma transacción que
+        // el registro: subida manual o generación desde plantilla, según
+        // la descripción que pase el llamador.
+        if (descripcionHistorial != null && !descripcionHistorial.isBlank()) {
+            historialCambioService.registrarEnCaso(caso, descripcionHistorial);
+        }
+
         // 7. Retornar la respuesta mapeada
         return documentoMapper.toResponse(documentoGuardado);
     }
@@ -153,6 +165,8 @@ public class DocumentoServiceImpl implements DocumentoService {
         contextoSeguridad.verificarAccesoACaso(documento.getCaso().getId());
 
         String rutaArchivo = documento.getDireccion();
+        Caso casoDocumento = documento.getCaso();
+        String nombreDocumento = documento.getNombre();
 
         // A11: se corrigió el diseño anterior (borrar el archivo físico
         // primero y el registro después mediante un método auxiliar con un
@@ -165,6 +179,12 @@ public class DocumentoServiceImpl implements DocumentoService {
         // El método auxiliar anterior se eliminó: era el que portaba el
         // comentario falso sobre la transacción.
         documentoRepository.delete(documento);
+
+        // Historial visible (11-dic-2026), misma transacción y ANTES de
+        // borrar el archivo físico: si el historial falla, la transacción
+        // revierte y el archivo sigue donde estaba.
+        historialCambioService.registrarEnCaso(casoDocumento,
+                "Documento eliminado: " + nombreDocumento);
 
         if (rutaArchivo != null && !rutaArchivo.isEmpty()) {
             try {

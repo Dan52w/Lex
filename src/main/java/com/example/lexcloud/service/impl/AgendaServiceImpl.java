@@ -105,7 +105,7 @@ public class AgendaServiceImpl implements AgendaService {
 
     @Override
     public List<AgendaResponseDTO> listarAbogado(Integer idAbogado, int page, int size) {
-        contextoSeguridad.verificarAccesoAAbogadoPorId(idAbogado);
+        verificarAccesoAAgendaDeAbogado(idAbogado);
         List<Agenda> agendas = agendaRepository.findByAbogadoId(idAbogado, Paginacion.crear(page, size));
 
         return agendaMapper.toResponseList(agendas);
@@ -135,7 +135,7 @@ public class AgendaServiceImpl implements AgendaService {
     @Override
     public List<AgendaResponseDTO> listarAbogadoFechaRange(Integer idAbogado, LocalDateTime inicio, LocalDateTime fin, int page, int size) {
         validarRango(inicio, fin);
-        contextoSeguridad.verificarAccesoAAbogadoPorId(idAbogado);
+        verificarAccesoAAgendaDeAbogado(idAbogado);
         List<Agenda> agendas = agendaRepository.findAgendaByAbogadoAndFechaRange(idAbogado, inicio, fin, Paginacion.crear(page, size));
 
         return agendaMapper.toResponseList(agendas);
@@ -165,7 +165,7 @@ public class AgendaServiceImpl implements AgendaService {
 
     @Override
     public List<AgendaResponseDTO> listarProximaCitas(Integer idAbogado, int page, int size) {
-        contextoSeguridad.verificarAccesoAAbogadoPorId(idAbogado);
+        verificarAccesoAAgendaDeAbogado(idAbogado);
         List<Agenda> agendas = agendaRepository.findProximasCitasByAbogado(idAbogado, Paginacion.crear(page, size));
 
         return agendaMapper.toResponseList(agendas);
@@ -312,6 +312,36 @@ public class AgendaServiceImpl implements AgendaService {
         agenda.setActiva(false);
 
         agendaRepository.save(agenda);
+    }
+
+
+    /**
+     * Agenda de un abogado concreto (listados por abogado): solo el propio
+     * abogado o un administrador (de su firma; súper admin/bootstrap
+     * global, vía {@code verificarAccesoAAbogado}). Endurecido el
+     * 11-dic-2026: antes {@code verificarAccesoAAbogadoPorId} dejaba a
+     * cualquier compañero de firma listar la agenda de otro, y el DTO trae
+     * id y título del caso de cada cita — casos a los que ese compañero ya
+     * no tiene acceso sin vínculo AUTORIZADO. Colega sin ser admin: 404
+     * neutro, indistinguible de abogado inexistente.
+     */
+    private void verificarAccesoAAgendaDeAbogado(Integer idAbogado) {
+        contextoSeguridad.exigirPersonalDeFirma();
+        if (idAbogado == null) {
+            throw new IllegalArgumentException("Debe indicar el abogado.");
+        }
+        Abogado abogado = abogadoRepository.findById(idAbogado)
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        boolean esPropio = abogado.getPersona() != null
+                && abogado.getPersona().getId().equals(contextoSeguridad.idPersonaAutenticada());
+        if (esPropio) {
+            return;
+        }
+        if (!contextoSeguridad.esAdmin()) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        // Admin: acotado a su firma (súper admin/bootstrap, global).
+        contextoSeguridad.verificarAccesoAAbogado(abogado);
     }
 
     /**

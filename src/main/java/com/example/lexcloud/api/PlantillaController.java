@@ -56,6 +56,17 @@ public class PlantillaController {
         return ResponseEntity.ok(plantillaService.actualizar(id, request));
     }
 
+    /**
+     * Duplica una plantilla visible (global o propia) a la firma del
+     * administrador para poder editarla sin tocar la global. El servicio
+     * decide el alcance destino y responde 404 neutro si no es visible.
+     */
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMINISTRADOR')")
+    @PostMapping("/{id}/duplicar")
+    public ResponseEntity<PlantillaResponseDTO> duplicar(@PathVariable Integer id) {
+        return new ResponseEntity<>(plantillaService.duplicar(id), HttpStatus.CREATED);
+    }
+
     /** Desactivación lógica: la plantilla deja de ofrecerse para generar. */
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMINISTRADOR')")
     @DeleteMapping("/{id}")

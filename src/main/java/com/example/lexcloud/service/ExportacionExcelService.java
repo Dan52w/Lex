@@ -30,15 +30,13 @@ import java.util.Optional;
  * <ul>
  *   <li>Súper admin (o admin bootstrap sin firma resoluble): todos los
  *       casos activos, salvo el raíz (id 1).</li>
- *   <li>Cualquier usuario con firma resoluble (administrador de firma,
- *       abogado o secretaria: no solo admins): todos los casos activos
- *       de SU firma. Es el mismo alcance por firma que
- *       {@code ContextoSeguridad.verificarAccesoACaso} concede a
- *       cualquier caso de la propia firma; la rama por vínculo solo se
- *       alcanza cuando NO hay firma resoluble.</li>
- *   <li>Sin firma resoluble (y sin ser súper admin): solo sus casos con
- *       vínculo autorizado (la misma consulta que {@code /mis-casos};
- *       sin vínculo no hay nada que exportar).</li>
+ *   <li>Administrador de firma: todos los casos activos de SU firma.</li>
+ *   <li>Abogado, secretaría y demás personal no-admin (con o sin firma
+ *       resoluble): solo sus casos con vínculo AUTORIZADO (la misma
+ *       consulta que {@code /mis-casos}). Endurecido el 11-dic-2026:
+ *       antes cualquier personal con firma exportaba TODOS los casos de
+ *       la firma, incluidos los de colegas sin vínculo propio, en
+ *       contradicción con {@code verificarAccesoACaso}.</li>
  * </ul>
  * <p>La exportación de liquidaciones recibe la lista {@code (idCaso,
  * cuantía)} por cuerpo porque la cuantía no vive en la entidad Caso; cada
@@ -94,9 +92,14 @@ public class ExportacionExcelService {
                 && contextoSeguridad.idFirmaAutenticada().isEmpty())) {
             return casoRepository.findActivosExcluyendoRaiz();
         }
-        Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
-        if (firma.isPresent()) {
-            return casoRepository.findActivosPorFirma(firma.get());
+        // Solo el administrador exporta la firma entera; el resto del
+        // personal exporta únicamente sus casos con vínculo AUTORIZADO
+        // (mismo criterio que verificarAccesoACaso desde el 11-dic-2026).
+        if (contextoSeguridad.esAdmin()) {
+            Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
+            if (firma.isPresent()) {
+                return casoRepository.findActivosPorFirma(firma.get());
+            }
         }
         return casoRepository.findCasosAutorizadosPorPersona(
                 contextoSeguridad.idPersonaAutenticada(), Pageable.unpaged());

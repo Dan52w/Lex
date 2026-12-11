@@ -39,7 +39,9 @@ import java.util.Optional;
  *       casos, clientes y agendas de su firma y crea logins solo para
  *       personas de su firma. Nunca crea otra firma ni otro admin.</li>
  *   <li>El resto (abogado sin admin y demás roles): operativo en su firma;
- *       no crea usuarios ni logins.</li>
+ *       no crea usuarios ni logins. Desde el 11-dic-2026 su acceso a un
+ *       caso concreto exige vínculo AUTORIZADO con ese caso: pertenecer a
+ *       la firma ya no basta (ver {@link #verificarAccesoACaso(Integer)}).</li>
  *   <li>{@code CLIENTE} (Fase 2B-2, V10): NO es personal de firma y NO usa
  *       ninguna de las ramas por firma de este archivo. Su alcance es su
  *       ficha ({@code clientes.id_persona}): solo los casos con vínculo
@@ -547,9 +549,20 @@ public class ContextoSeguridad {
     }
 
     /**
-     * Exige acceso al caso: pertenece a la firma del usuario autenticado
-     * (esto incluye al administrador de la firma) o el usuario tiene un
-     * vínculo autorizado con él (cubre al personal sin registro de abogado).
+     * Exige acceso al caso, con el criterio por rol (endurecido el
+     * 11-dic-2026 a pedido de Daniel: cambiar el id en la URL ya no abre
+     * casos de colegas de la misma firma):
+     * <ul>
+     *   <li>{@code SUPER_ADMIN}: cualquier caso (global).</li>
+     *   <li>{@code ADMINISTRADOR} con firma resoluble: solo casos de SU
+     *       firma (sin exigir vínculo propio). Admin bootstrap sin firma
+     *       resoluble: global, como antes.</li>
+     *   <li>{@code ABOGADO} y demás personal (EQUIPO/secretaría): SOLO con
+     *       vínculo AUTORIZADO con el caso. La mera pertenencia a la firma
+     *       ya NO concede acceso.</li>
+     *   <li>{@code CLIENTE}: 403 antes de cargar el caso
+     *       ({@link #exigirPersonalDeFirma()}).</li>
+     * </ul>
      * El caso raíz del sistema (id 1) nunca admite esta operación.
      *
      * <p>Si el caso no existe o el usuario no tiene acceso, se lanza
@@ -575,16 +588,22 @@ public class ContextoSeguridad {
         if (esSuperAdmin()) {
             return;
         }
-        // Bootstrap: un admin sin firma resoluble accede a cualquier caso
-        // (salvo el raíz, ya rechazado arriba).
-        if (esAdmin() && idFirmaAutenticada().isEmpty()) {
-            return;
+        if (esAdmin()) {
+            Optional<Integer> firma = idFirmaAutenticada();
+            // Bootstrap: un admin sin firma resoluble accede a cualquier
+            // caso (salvo el raíz, ya rechazado arriba).
+            if (firma.isEmpty()) {
+                return;
+            }
+            // Administrador de firma: solo casos de su firma. Un vínculo
+            // propio en otra firma no abre el caso: el alcance del admin
+            // es su firma, no sus vínculos.
+            if (caso.getFirma() != null && firma.get().equals(caso.getFirma().getId())) {
+                return;
+            }
+            throw new EntityNotFoundException("Recurso no encontrado");
         }
-        Optional<Integer> firma = idFirmaAutenticada();
-        if (firma.isPresent() && caso.getFirma() != null
-                && firma.get().equals(caso.getFirma().getId())) {
-            return;
-        }
+        // ABOGADO / EQUIPO / secretaría: solo con vínculo AUTORIZADO.
         if (vinculoCasoRepository.existsByPersonaFirma_IdAndCaso_IdAndEstado(
                 idPersonaAutenticada(), idCaso, EstadoVinculo.AUTORIZADO)) {
             return;

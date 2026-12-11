@@ -314,22 +314,30 @@ public class CasoServiceImpl implements CasoService {
             throw new IllegalStateException("Ya existe un caso con ese radicado.", ex);
         }
 
-        // El autor del historial es el usuario autenticado, no el
-        // idPersonaCreador del DTO (el front lo envía con fallback a 1,
-        // la persona del sistema, cuando no lo resuelve).
-        registrarCambioEnHistorial(casoActualizado, contextoSeguridad.idPersonaAutenticada(),
-                "Actualización de datos. Estado anterior: " + estadoAnterior + ". Título anterior: " + nombreCasoAnterior);
-
-        // Fusión Fase 1A (A3): el cambio de estado queda en
-        // auditoria_seguridad (fail-closed: misma transacción que la
-        // actualización; si la auditoría falla, el cambio se revierte).
-        // Solo cuando el estado cambia de verdad (mismo estado = no-op
-        // permitido, sin registro): el resto de la actualización ya queda
-        // en Historial_Cambio.
+        // Cambio de estado real (mismo estado = no-op permitido): se
+        // resuelve ANTES del historial para que la entrada visible diga
+        // también el estado nuevo (11-dic-2026: antes solo constaba el
+        // anterior y el cambio no se leía en el historial del caso).
         String estadoNuevo = null;
         if (request.idEstado() != null && !request.idEstado().equals(estadoAnteriorId)) {
             estadoNuevo = (casoActualizado.getEstado() != null)
                     ? casoActualizado.getEstado().getNombre() : "Sin estado";
+        }
+
+        // El autor del historial es el usuario autenticado, no el
+        // idPersonaCreador del DTO (el front lo envía con fallback a 1,
+        // la persona del sistema, cuando no lo resuelve).
+        registrarCambioEnHistorial(casoActualizado, contextoSeguridad.idPersonaAutenticada(),
+                "Actualización de datos. Estado anterior: " + estadoAnterior
+                        + (estadoNuevo != null ? ". Estado nuevo: " + estadoNuevo : "")
+                        + ". Título anterior: " + nombreCasoAnterior);
+
+        // Fusión Fase 1A (A3): el cambio de estado queda en
+        // auditoria_seguridad (fail-closed: misma transacción que la
+        // actualización; si la auditoría falla, el cambio se revierte).
+        // Solo cuando el estado cambia de verdad: el resto de la
+        // actualización ya queda en Historial_Cambio.
+        if (estadoNuevo != null) {
             auditoriaService.registrar(AuditoriaSeguridadService.ACCION_CAMBIO_ESTADO_CASO,
                     "CASO", casoActualizado.getId(),
                     casoActualizado.getFirma() != null ? casoActualizado.getFirma().getId() : null,
@@ -522,7 +530,31 @@ public class CasoServiceImpl implements CasoService {
     @Override
     public List<CasoResponseDTO> listarPorCasoPadre(Integer idCaso, int page, int size) {
         contextoSeguridad.verificarAccesoACaso(idCaso);
-        return aResponse(casoRepository.findByCasoPadreId(idCaso, Paginacion.crear(page, size)));
+        List<Caso> subcasos = casoRepository.findByCasoPadreId(idCaso, Paginacion.crear(page, size));
+        // Endurecido el 11-dic-2026: tener acceso al padre ya no lista
+        // subcasos ajenos. Admin (su firma) y súper admin/bootstrap ven
+        // todos los subcasos del padre —que ya pasó la guarda, así que
+        // son de su alcance—; el resto solo los subcasos con vínculo
+        // AUTORIZADO propio, mismo criterio que verificarAccesoACaso.
+        if (!contextoSeguridad.esAdmin()) {
+            Integer yo = contextoSeguridad.idPersonaAutenticada();
+            subcasos = subcasos.stream()
+                    .filter(sub -> vinculoCasoRepository
+                            .existsByPersonaFirma_IdAndCaso_IdAndEstado(
+                                    yo, sub.getId(), EstadoVinculo.AUTORIZADO))
+                    .collect(Collectors.toList());
+        } else if (!contextoSeguridad.esSuperAdmin()) {
+            // Admin de firma: ni siquiera un subcaso mal radicado en otra
+            // firma bajo un padre propio se lista.
+            Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
+            if (firma.isPresent()) {
+                subcasos = subcasos.stream()
+                        .filter(sub -> sub.getFirma() != null
+                                && firma.get().equals(sub.getFirma().getId()))
+                        .collect(Collectors.toList());
+            }
+        }
+        return aResponse(subcasos);
     }
 
     @Override
@@ -904,6 +936,13 @@ public class CasoServiceImpl implements CasoService {
             yaVinculado = false;
         }
 
+        // Historial visible del caso (11-dic-2026), misma transacción
+        // que el vínculo: quién quedó asignado y por qué distrito.
+        String nombreAbogadoAsignado = elegido.getPersona().getNombre()
+                + " " + elegido.getPersona().getApellido();
+        registrarCambioEnHistorial(caso, contextoSeguridad.idPersonaAutenticada(),
+                "Abogado asignado por distrito judicial (" + distrito + "): "
+                        + nombreAbogadoAsignado + ".");
         auditoriaService.registrar(
                 AuditoriaSeguridadService.ACCION_ASIGNACION_DISTRITO,
                 "CASO", caso.getId(), idFirma,

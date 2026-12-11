@@ -73,7 +73,7 @@ public final class GeneradorDocx {
                 anteriorEnBlanco = false;
                 XWPFParagraph parrafo = documento.createParagraph();
                 parrafo.setAlignment(ParagraphAlignment.BOTH);
-                parrafo.setLineSpacing(1.15);
+                parrafo.setSpacingBetween(1.15);
                 parrafo.setSpacingAfter(120);
                 XWPFRun run = parrafo.createRun();
                 run.setText(linea.trim());

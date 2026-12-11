@@ -117,18 +117,33 @@ public class FileStorageServiceImpl implements FileStorageService {
         if (nombreOriginal == null || nombreOriginal.isBlank()) {
             throw new IllegalArgumentException("El archivo debe tener un nombre.");
         }
-        String extension = extraerExtension(nombreOriginal);
+        final byte[] contenido;
+        try {
+            contenido = archivo.getBytes();
+        } catch (IOException e) {
+            throw new IllegalArgumentException("No se pudo leer el archivo.");
+        }
+        validarContenido(contenido, nombreOriginal, archivo.getContentType());
+    }
+
+    /**
+     * Validaciones de contenido compartidas por la subida manual y por
+     * los bytes generados (V13): extensión permitida, Content-Type
+     * coherente (si viene declarado; si no, manda la extensión) y firma
+     * de contenido (magic bytes, S9) coherente con la extensión.
+     */
+    private static void validarContenido(byte[] contenido, String nombreArchivo, String contentType) {
+        String extension = extraerExtension(nombreArchivo);
         if (!EXTENSIONES_PERMITIDAS.contains(extension)) {
             throw new IllegalArgumentException("El tipo de archivo no está permitido.");
         }
-        String contentType = archivo.getContentType();
         if (contentType != null && !contentType.isBlank()) {
             String esperado = CONTENT_TYPE_POR_EXTENSION.get(extension);
             if (!esperado.equalsIgnoreCase(contentType.trim())) {
                 throw new IllegalArgumentException("El Content-Type no corresponde con la extensión del archivo.");
             }
         }
-        verificarFirmaContenido(archivo, extension);
+        verificarFirmaContenido(contenido, extension);
     }
 
     /**
@@ -136,16 +151,10 @@ public class FileStorageServiceImpl implements FileStorageService {
      * conocidas de su extensión (S9). Un archivo más corto que la firma, o
      * que no empiece por ninguna, se rechaza con 400 claro.
      */
-    private static void verificarFirmaContenido(MultipartFile archivo, String extension) {
+    private static void verificarFirmaContenido(byte[] contenido, String extension) {
         byte[][] firmas = FIRMAS_POR_EXTENSION.get(extension);
         if (firmas == null) {
             return; // Sin firma conocida para la extensión; no se bloquea.
-        }
-        final byte[] contenido;
-        try {
-            contenido = archivo.getBytes();
-        } catch (IOException e) {
-            throw new IllegalArgumentException("No se pudo leer el archivo.");
         }
         for (byte[] firma : firmas) {
             if (contenido.length >= firma.length && comienzaCon(contenido, firma)) {
@@ -176,6 +185,42 @@ public class FileStorageServiceImpl implements FileStorageService {
     public String guardarArchivo(MultipartFile archivo, String nombreCarpeta) {
         // C9: re-validación en esta capa (defensa en profundidad).
         validarArchivo(archivo);
+        final byte[] contenido;
+        try {
+            contenido = archivo.getBytes();
+        } catch (IOException e) {
+            throw new RuntimeException("Error al subir a Supabase: " + e.getMessage());
+        }
+        return subirBytes(contenido, archivo.getOriginalFilename(),
+                archivo.getContentType(), nombreCarpeta);
+    }
+
+    @Override
+    public String guardarBytes(byte[] contenido, String nombreArchivo,
+                               String contentType, String nombreCarpeta) {
+        // V13: los bytes generados pasan las mismas validaciones que una
+        // subida manual (vacío, tamaño, extensión, Content-Type y firma
+        // de contenido): generar no es una puerta trasera al storage.
+        if (contenido == null || contenido.length == 0) {
+            throw new IllegalArgumentException("No se puede guardar un archivo vacío.");
+        }
+        if (contenido.length > TAMANIO_MAXIMO_BYTES) {
+            throw new IllegalArgumentException("El archivo supera el tamaño máximo permitido de 10 MB.");
+        }
+        if (nombreArchivo == null || nombreArchivo.isBlank()) {
+            throw new IllegalArgumentException("El archivo debe tener un nombre.");
+        }
+        validarContenido(contenido, nombreArchivo, contentType);
+        return subirBytes(contenido, nombreArchivo, contentType, nombreCarpeta);
+    }
+
+    /**
+     * Subida común a Supabase Storage: sanitiza carpeta y nombre,
+     * antepone UUID y devuelve la ruta virtual. Quien llama ya validó
+     * el contenido (C9/S9); aquí solo queda la escritura remota.
+     */
+    private String subirBytes(byte[] contenido, String nombreOriginal,
+                              String contentTypeDeclarado, String nombreCarpeta) {
         if (nombreCarpeta == null || nombreCarpeta.isBlank()) {
             throw new IllegalArgumentException("La carpeta de destino es obligatoria.");
         }
@@ -184,8 +229,8 @@ public class FileStorageServiceImpl implements FileStorageService {
             // del archivo): sin sanitizar, un '../' permitiría escribir fuera
             // de la carpeta de la firma (path traversal, OWASP A01).
             String carpetaSegura = sanitizarSegmento(nombreCarpeta);
-            String originalName = archivo.getOriginalFilename() != null
-                    ? sanitizarSegmento(archivo.getOriginalFilename().replace(" ", "_"))
+            String originalName = nombreOriginal != null
+                    ? sanitizarSegmento(nombreOriginal.replace(" ", "_"))
                     : "archivo";
             // A10: el nombre almacenado lleva un UUID (nunca el nombre original
             // tal cual: colisiones + traversal). B6: el nombre se trunca a una
@@ -200,12 +245,12 @@ public class FileStorageServiceImpl implements FileStorageService {
             headers.set("apikey", supabaseKey.trim());
 
             // Fallback seguro si el cliente no envía Content-Type
-            String contentType = archivo.getContentType() != null
-                    ? archivo.getContentType()
+            String contentType = contentTypeDeclarado != null
+                    ? contentTypeDeclarado
                     : "application/octet-stream";
             headers.setContentType(MediaType.parseMediaType(contentType));
 
-            HttpEntity<byte[]> entity = new HttpEntity<>(archivo.getBytes(), headers);
+            HttpEntity<byte[]> entity = new HttpEntity<>(contenido, headers);
 
             ResponseEntity<String> response = restTemplate.exchange(urlFinal, HttpMethod.POST, entity, String.class);
 

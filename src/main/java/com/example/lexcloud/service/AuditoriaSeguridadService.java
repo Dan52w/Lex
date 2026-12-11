@@ -134,6 +134,18 @@ public class AuditoriaSeguridadService {
      * solo los nombres de los campos que cambiaron, nunca sus valores.
      */
     public static final String ACCION_PERFIL_ACTUALIZADO = "PERFIL_ACTUALIZADO";
+    /** Acción: creación de una plantilla de documento (V13, fail-closed). */
+    public static final String ACCION_PLANTILLA_CREADA = "PLANTILLA_CREADA";
+    /** Acción: actualización de una plantilla de documento (V13, fail-closed). */
+    public static final String ACCION_PLANTILLA_ACTUALIZADA = "PLANTILLA_ACTUALIZADA";
+    /** Acción: desactivación de una plantilla de documento (V13, fail-closed). */
+    public static final String ACCION_PLANTILLA_DESACTIVADA = "PLANTILLA_DESACTIVADA";
+    /**
+     * Acción: documento generado desde una plantilla en un caso (V13,
+     * fail-closed: misma transacción que el registro del documento; el
+     * archivo en storage se compensa borrándolo si algo revierte).
+     */
+    public static final String ACCION_DOCUMENTO_GENERADO = "DOCUMENTO_GENERADO";
 
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;

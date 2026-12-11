@@ -1,9 +1,12 @@
 package com.example.lexcloud.api;
 
 import com.example.lexcloud.dto.request.CasoRequestDTO;
+import com.example.lexcloud.dto.request.GenerarDocumentoRequestDTO;
 import com.example.lexcloud.dto.response.AsignacionDistritoResponseDTO;
 import com.example.lexcloud.dto.response.CasoResponseDTO;
+import com.example.lexcloud.dto.response.DocumentoResponseDTO;
 import com.example.lexcloud.service.CasoService;
+import com.example.lexcloud.service.PlantillaService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,9 +20,11 @@ import java.util.List;
 public class CasoController {
 
     private final CasoService casoService;
+    private final PlantillaService plantillaService;
 
-    public CasoController(CasoService casoService) {
+    public CasoController(CasoService casoService, PlantillaService plantillaService) {
         this.casoService = casoService;
+        this.plantillaService = plantillaService;
     }
 
     // Crear un nuevo caso
@@ -76,6 +81,21 @@ public class CasoController {
     @PostMapping("/{id}/asignar-por-distrito")
     public ResponseEntity<AsignacionDistritoResponseDTO> asignarPorDistrito(@PathVariable Integer id) {
         return ResponseEntity.ok(casoService.asignarPorDistrito(id));
+    }
+
+    // V13: generar un documento Word desde una plantilla, relleno con
+    // los datos del caso. Queda guardado en los documentos del caso y
+    // se descarga por la vía existente. La guarda de acceso al caso y
+    // el alcance de la plantilla viven en el servicio (403 CLIENTE,
+    // 404 sin acceso o plantilla de otra firma), igual que documentos.
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/{id}/documentos/generar")
+    public ResponseEntity<DocumentoResponseDTO> generarDocumento(
+            @PathVariable Integer id,
+            @Valid @RequestBody GenerarDocumentoRequestDTO request) {
+        return new ResponseEntity<>(
+                plantillaService.generarDocumento(id, request.idPlantilla()),
+                HttpStatus.CREATED);
     }
 
     // P0-B2: mis casos (canónico del front): la persona es la del token,

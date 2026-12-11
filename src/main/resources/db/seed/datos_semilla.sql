@@ -650,7 +650,15 @@ BEGIN
     --     caso (aunque fuera PENDIENTE): por eso los vínculos adicionales
     --     usan Co-Abogado, nunca Principal.
     -------------------------------------------------------------------------
-    INSERT INTO vinculo_casos (id_persona_firma, id_cliente, id_caso, id_vinculo, autorizado, estado) VALUES
+    -- OJO idempotencia: el trigger trg_un_solo_principal es BEFORE INSERT y
+    -- se dispara ANTES de la arbitración del ON CONFLICT, así que en un
+    -- re-run el ON CONFLICT DO NOTHING NO protege: el trigger ve el
+    -- Principal ya existente y lanza excepción (verificado en caliente
+    -- 11-dic-2026 en la BD demo de Supabase). La guarda WHERE NOT EXISTS
+    -- evita insertar la fila si ya existe y el trigger ni se dispara.
+    INSERT INTO vinculo_casos (id_persona_firma, id_cliente, id_caso, id_vinculo, autorizado, estado)
+    SELECT v.id_persona_firma, v.id_cliente, v.id_caso, v.id_vinculo, v.autorizado, v.estado
+    FROM (VALUES
         (v_p04, v_c_cn4, v_caso_n1, v_vinc_principal, TRUE, 'AUTORIZADO'),
         (v_p05, v_c_cn1, v_caso_n2, v_vinc_principal, TRUE, 'AUTORIZADO'),
         (v_p06, v_c_cn2, v_caso_n3, v_vinc_principal, TRUE, 'AUTORIZADO'),
@@ -661,7 +669,11 @@ BEGIN
         (v_p09, v_c_cs3, v_caso_s3, v_vinc_principal, TRUE, 'AUTORIZADO'),
         (v_p08, v_c_cs1, v_caso_s4, v_vinc_principal, TRUE, 'AUTORIZADO'),
         (v_p07, v_c_cs3, v_caso_s5, v_vinc_principal, TRUE, 'AUTORIZADO')
-    ON CONFLICT (id_persona_firma, id_cliente, id_caso) DO NOTHING;
+    ) AS v(id_persona_firma, id_cliente, id_caso, id_vinculo, autorizado, estado)
+    WHERE NOT EXISTS (SELECT 1 FROM vinculo_casos vc
+                      WHERE vc.id_persona_firma = v.id_persona_firma
+                        AND vc.id_cliente = v.id_cliente
+                        AND vc.id_caso = v.id_caso);
 
     -- V-P1: el vínculo PENDIENTE del demo (N3, Valentina como Co-Abogado).
     INSERT INTO vinculo_casos (id_persona_firma, id_cliente, id_caso, id_vinculo, autorizado, estado) VALUES

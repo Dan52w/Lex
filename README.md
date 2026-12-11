@@ -30,8 +30,7 @@ de agentes bajo su dirección (ver el historial de Git por lote y autor).
 | Tests | JUnit 5, Testcontainers (PostgreSQL), suite A4 de seguridad (12 tests en `A4SecurityIT`; 13 en total con `A4TokenExpiracionIT`) |
 
 Modelo de sesión canónico: **Bearer + `jti` + revocación**. El token vive
-en `localStorage` del front (riesgo XSS conocido y documentado: la CSP
-del front aún no existe; mitigaciones reales: revocación por `jti` y
+en `localStorage` del front (riesgo XSS conocido y documentado: la CSP vive en `src/proxy.ts` del front y mitiga, no cura; mitigaciones reales: revocación por `jti` y
 expiración de 24 h). No hay cookies de sesión ni refresh.
 
 ## Arquitectura

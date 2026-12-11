@@ -128,6 +128,12 @@ public class AuditoriaSeguridadService {
      */
     public static final String ACCION_ASIGNACION_DISTRITO_SIN_DISPONIBILIDAD =
             "ASIGNACION_DISTRITO_SIN_DISPONIBILIDAD";
+    /**
+     * Acción: el usuario actualizó su propio perfil (nombre, apellido,
+     * teléfono; PUT /api/auth/me/perfil, fail-closed). El detalle lleva
+     * solo los nombres de los campos que cambiaron, nunca sus valores.
+     */
+    public static final String ACCION_PERFIL_ACTUALIZADO = "PERFIL_ACTUALIZADO";
 
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;

@@ -23,6 +23,12 @@ server.port=${PORT:8080}
 spring.datasource.url=${SPRING_DATASOURCE_URL}
 spring.datasource.username=${SPRING_DATASOURCE_USERNAME}
 spring.datasource.password=${SPRING_DATASOURCE_PASSWORD}
+# Pool pequeño y paciente: el pooler de Supabase (plan free) puede
+# resetear conexiones durante el solape de un despliegue en Render;
+# con el pool por defecto (10) y sin reintentos, Flyway murió al
+# arrancar el 11-dic-2026 (Broken pipe SSL) y el despliegue falló.
+spring.datasource.hikari.maximum-pool-size=5
+spring.datasource.hikari.connection-timeout=30000
 
 # JPA / Hibernate: el esquema lo gobierna Flyway, nunca Hibernate.
 spring.jpa.hibernate.ddl-auto=validate
@@ -40,6 +46,10 @@ spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
 spring.flyway.enabled=true
 spring.flyway.baseline-on-migrate=true
 spring.flyway.locations=classpath:db/migrations
+# Reintentos de conexión al migrar: un corte transitorio del pooler
+# no debe tumbar el arranque (ver nota del pool arriba).
+spring.flyway.connect-retries=10
+spring.flyway.connect-retries-interval=5s
 
 # Otras configuraciones del backend
 lexcloud.upload.dir=uploads/documentos

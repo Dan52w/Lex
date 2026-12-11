@@ -221,6 +221,73 @@ BEGIN
     SELECT id INTO v_tc_comercial FROM tipo_casos WHERE nombre = 'Comercial';
     SELECT id INTO v_tc_admin     FROM tipo_casos WHERE nombre = 'Administrativo';
 
+    -------------------------------------------------------------------------
+    -- 2b. Baremos de ejemplo FICTICIOS (los mismos de V7/V11; van aquí
+    -- porque el catálogo tipo_casos nace en esta semilla, después de
+    -- Flyway: sin esto una instalación nueva queda sin baremos).
+    -------------------------------------------------------------------------
+    -- Baremo Civil (ejemplo): 30% hasta 10M (tope 2M), 25% hasta 50M (tope 8M),
+    -- 20% en adelante (tope 20M).
+    INSERT INTO baremo (id_tipo_caso, descripcion, vigencia_desde, vigencia_hasta, activo)
+    SELECT id, 'Baremo de ejemplo — Civil (ficticio, no oficial)', DATE '2026-01-01', NULL, TRUE
+    FROM tipo_casos WHERE nombre = 'Civil'
+    ON CONFLICT (id_tipo_caso) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 0, 10000000, 30, 2000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Civil')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 10000000, 50000000, 25, 8000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Civil')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 50000000, NULL, 20, 20000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Civil')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    -- Baremo Laboral (ejemplo): 25% hasta 5M (tope 1M), 20% hasta 30M (tope 4M),
+    -- 15% en adelante (tope 10M).
+    INSERT INTO baremo (id_tipo_caso, descripcion, vigencia_desde, vigencia_hasta, activo)
+    SELECT id, 'Baremo de ejemplo — Laboral (ficticio, no oficial)', DATE '2026-01-01', NULL, TRUE
+    FROM tipo_casos WHERE nombre = 'Laboral'
+    ON CONFLICT (id_tipo_caso) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 0, 5000000, 25, 1000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Laboral')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 5000000, 30000000, 20, 4000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Laboral')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 30000000, NULL, 15, 10000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Laboral')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    -- Baremo Familia (ejemplo): 20% hasta 20M (tope 3M), 15% en adelante SIN tope
+    -- (muestra el caso tope_maximo NULL).
+    INSERT INTO baremo (id_tipo_caso, descripcion, vigencia_desde, vigencia_hasta, activo)
+    SELECT id, 'Baremo de ejemplo — Familia (ficticio, no oficial)', DATE '2026-01-01', NULL, TRUE
+    FROM tipo_casos WHERE nombre = 'Familia'
+    ON CONFLICT (id_tipo_caso) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 0, 20000000, 20, 3000000
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Familia')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+    INSERT INTO baremo_tramo (id_baremo, desde, hasta, porcentaje, tope_maximo)
+    SELECT b.id, 20000000, NULL, 15, NULL
+    FROM baremo b WHERE b.id_tipo_caso = (SELECT id FROM tipo_casos WHERE nombre = 'Familia')
+    ON CONFLICT (id_baremo, desde) DO NOTHING;
+
+
     INSERT INTO subtipo_casos (id_tipo_caso, nombre) VALUES
         (v_tc_civil,     'Responsabilidad Civil'),
         (v_tc_civil,     'Contratos'),

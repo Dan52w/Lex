@@ -1,9 +1,11 @@
 package com.example.lexcloud.api;
 
 import com.example.lexcloud.dto.request.LoginRequestDTO;
+import com.example.lexcloud.dto.request.PerfilUpdateRequestDTO;
 import com.example.lexcloud.dto.request.RegisterRequestDTO;
 import com.example.lexcloud.dto.response.AuthResponseDTO;
 import com.example.lexcloud.dto.response.MeResponseDTO;
+import com.example.lexcloud.dto.response.PerfilResponseDTO;
 import com.example.lexcloud.exception.DemasiadosIntentosException;
 import com.example.lexcloud.security.BloqueoCuentaLoginService;
 import com.example.lexcloud.security.jwt.JwtUtil;
@@ -12,6 +14,7 @@ import com.example.lexcloud.security.service.TokenRevocadoService;
 import com.example.lexcloud.security.service.UserDetailsImpl;
 import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.AuthService;
+import com.example.lexcloud.service.PerfilService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -40,6 +43,7 @@ public class AuthController {
     private final TokenRevocadoService tokenRevocadoService;
     private final BloqueoCuentaLoginService bloqueoCuentaService;
     private final AuditoriaSeguridadService auditoriaService;
+    private final PerfilService perfilService;
 
     public AuthController(AuthenticationManager authenticationManager,
                           JwtUtil jwtUtil,
@@ -47,7 +51,8 @@ public class AuthController {
                           ContextoSeguridad contextoSeguridad,
                           TokenRevocadoService tokenRevocadoService,
                           BloqueoCuentaLoginService bloqueoCuentaService,
-                          AuditoriaSeguridadService auditoriaService) {
+                          AuditoriaSeguridadService auditoriaService,
+                          PerfilService perfilService) {
         this.authenticationManager = authenticationManager;
         this.jwtUtil = jwtUtil;
         this.authService = authService;
@@ -55,6 +60,7 @@ public class AuthController {
         this.tokenRevocadoService = tokenRevocadoService;
         this.bloqueoCuentaService = bloqueoCuentaService;
         this.auditoriaService = auditoriaService;
+        this.perfilService = perfilService;
     }
 
     @PostMapping("/login")
@@ -249,5 +255,30 @@ public class AuthController {
                 true,
                 idFirma
         ));
+    }
+
+    /**
+     * Perfil propio para la pantalla «Mi perfil»: nombre y apellido por
+     * separado, teléfono, y correo/rol/firma de solo lectura. /me no
+     * basta para poblar el formulario (nombre ya unido, sin teléfono ni
+     * nombre de firma). Cualquier rol autenticado, solo su persona: el
+     * id sale del token (ver PerfilService).
+     */
+    @GetMapping("/me/perfil")
+    public ResponseEntity<PerfilResponseDTO> miPerfil() {
+        return ResponseEntity.ok(perfilService.obtenerPerfil());
+    }
+
+    /**
+     * Autoedición del perfil propio con lista blanca estricta: nombre,
+     * apellido y teléfono. La contraseña NO se puede cambiar por aquí
+     * (decisión de producto: demo pública con cuentas de prueba), y
+     * correo, rol, firma, activo y cc tampoco: el DTO no tiene esos
+     * campos y cualquier extra en el JSON se ignora. Queda auditado.
+     */
+    @PutMapping("/me/perfil")
+    public ResponseEntity<PerfilResponseDTO> actualizarMiPerfil(
+            @Valid @RequestBody PerfilUpdateRequestDTO request) {
+        return ResponseEntity.ok(perfilService.actualizarPerfil(request));
     }
 }

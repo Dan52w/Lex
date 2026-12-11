@@ -52,12 +52,18 @@ public interface NotificacionService {
      * lote no crea ninguna notificación de este tipo.
      */
     String TIPO_ASIGNACION_DISTRITO = "ASIGNACION_DISTRITO";
+    /**
+     * Alerta de vencimiento próximo de una agenda (control de plazos,
+     * 11-dic-2026; lo emite AlertaVencimientoService).
+     */
+    String TIPO_VENCIMIENTO_AGENDA = "VENCIMIENTO_AGENDA";
 
     /** Tipos aceptados por {@link #notificar}. Fuera de esta lista: 400. */
     Set<String> TIPOS_VALIDOS = Set.of(
             TIPO_DOCUMENTO_SUBIDO,
             TIPO_CAMBIO_ESTADO_CASO,
-            TIPO_ASIGNACION_DISTRITO);
+            TIPO_ASIGNACION_DISTRITO,
+            TIPO_VENCIMIENTO_AGENDA);
 
     /** Longitud máxima del título (columna VARCHAR(200)). */
     int TITULO_MAXIMO = 200;

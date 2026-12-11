@@ -9,6 +9,7 @@ import com.example.lexcloud.repositorios.Notificacion_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.VinculoCaso_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AlertaVencimientoService;
 import com.example.lexcloud.service.NotificacionService;
 import com.example.lexcloud.util.Paginacion;
 import jakarta.persistence.EntityNotFoundException;
@@ -52,6 +53,13 @@ public class NotificacionServiceImpl implements NotificacionService {
      * proxy se resuelve en el primer uso, cuando el bean ya existe.
      */
     private final NotificacionService self;
+    /**
+     * Alertas de vencimientos (11-dic-2026): la bandeja dispara la
+     * revisión oportunista al consultarse. {@code @Lazy} porque
+     * AlertaVencimientoService depende de NotificacionService (ciclo
+     * que se resuelve en el primer uso, igual que {@code self}).
+     */
+    private final AlertaVencimientoService alertaVencimientoService;
 
     public NotificacionServiceImpl(Notificacion_Repository notificacionRepository,
                                    NotificacionMapper notificacionMapper,
@@ -59,7 +67,8 @@ public class NotificacionServiceImpl implements NotificacionService {
                                    Caso_Repository casoRepository,
                                    VinculoCaso_Repository vinculoCasoRepository,
                                    ContextoSeguridad contextoSeguridad,
-                                   @Lazy NotificacionService self) {
+                                   @Lazy NotificacionService self,
+                                   @Lazy AlertaVencimientoService alertaVencimientoService) {
         this.notificacionRepository = notificacionRepository;
         this.notificacionMapper = notificacionMapper;
         this.personaRepository = personaRepository;
@@ -67,6 +76,7 @@ public class NotificacionServiceImpl implements NotificacionService {
         this.vinculoCasoRepository = vinculoCasoRepository;
         this.contextoSeguridad = contextoSeguridad;
         this.self = self;
+        this.alertaVencimientoService = alertaVencimientoService;
     }
 
     @Override
@@ -167,6 +177,10 @@ public class NotificacionServiceImpl implements NotificacionService {
     @Override
     @Transactional(readOnly = true)
     public List<NotificacionResponseDTO> listarMisNotificaciones(int page, int size) {
+        // Alertas de vencimientos: revisión oportunista (con freno de
+        // 15 min) para que el aviso aparezca al abrir la campana sin
+        // esperar al ciclo horario. Nunca lanza.
+        alertaVencimientoService.revisarAlertasOportunista();
         Integer yo = contextoSeguridad.idPersonaAutenticada();
         // La bandeja se lee lo más reciente primero (creada_en DESC), no
         // por id ascendente como los listados de Paginacion.crear: por eso
@@ -181,6 +195,9 @@ public class NotificacionServiceImpl implements NotificacionService {
     @Override
     @Transactional(readOnly = true)
     public long contarMisNoLeidas() {
+        // Misma revisión oportunista que en la bandeja: la insignia de
+        // la campana debe contar también la alerta recién generada.
+        alertaVencimientoService.revisarAlertasOportunista();
         return notificacionRepository.countByIdPersonaAndLeidaFalse(
                 contextoSeguridad.idPersonaAutenticada());
     }

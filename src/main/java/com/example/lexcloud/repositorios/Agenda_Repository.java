@@ -157,6 +157,27 @@ public interface Agenda_Repository extends JpaRepository<Agenda, Integer> {
             Pageable pageable);
 
     /**
+     * Alertas de vencimientos (11-dic-2026): agendas ACTIVAS de casos
+     * ACTIVOS con fecha en el rango [inicio, fin] (hoy a hoy+3 días,
+     * hora de Colombia; el rango lo calcula el servicio). Trae con
+     * FETCH tipo, caso, abogado y su persona para armar el mensaje y
+     * los destinatarios sin N+1. Sin paginar: el rango de 4 días acota
+     * el resultado en la práctica de una firma.
+     */
+    @Query("SELECT a FROM Agenda a " +
+            "JOIN FETCH a.tipo_Agenda ta " +
+            "JOIN FETCH a.caso c " +
+            "JOIN FETCH a.abogado ab " +
+            "JOIN FETCH ab.persona p " +
+            "WHERE a.activa = true " +
+            "AND c.activo = true " +
+            "AND a.fechaExp >= :inicio AND a.fechaExp <= :fin " +
+            "ORDER BY a.fechaExp ASC, a.id ASC")
+    List<Agenda> findActivasDeCasosActivosEnRango(
+            @Param("inicio") LocalDateTime inicio,
+            @Param("fin") LocalDateTime fin);
+
+    /**
      * A7 (lote 7): ¿existe otra agenda ACTIVA del mismo abogado en la misma
      * fecha/hora? Derivado sobre los campos de Agenda (abogado, fechaExp,
      * activa). La variante con IdNot excluye la propia agenda en actualizar().

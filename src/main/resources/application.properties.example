@@ -50,6 +50,10 @@ spring.flyway.locations=classpath:db/migrations
 # no debe tumbar el arranque (ver nota del pool arriba).
 spring.flyway.connect-retries=10
 spring.flyway.connect-retries-interval=5s
+# Sin reemplazo de placeholders: ninguna migración usa ${...} de Flyway
+# y el contenido de las plantillas de V13 ($plantilla${{cliente.ciudad}})
+# se interpretaba como placeholder sin valor y tumbaba el arranque.
+spring.flyway.placeholder-replacement=false
 
 # Otras configuraciones del backend
 lexcloud.upload.dir=uploads/documentos

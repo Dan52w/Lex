@@ -79,7 +79,9 @@ public class CasoController {
     }
 
     // P0-B2: mis casos (canónico del front): la persona es la del token,
-    // sin idPersona en la URL. Delega en listarPorPersona.
+    // sin idPersona en la URL. Alcance por rol en el servicio: SUPER_ADMIN
+    // todos, ADMINISTRADOR los de su firma, demás personal los vinculados
+    // autorizados; CLIENTE 403 (su listado vive en el portal).
     @GetMapping("/mis-casos")
     public ResponseEntity<List<CasoResponseDTO>> listarMisCasos(
             @RequestParam(defaultValue = "0") int page,

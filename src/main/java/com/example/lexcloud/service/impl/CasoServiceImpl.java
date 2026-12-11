@@ -377,8 +377,29 @@ public class CasoServiceImpl implements CasoService {
 
     @Override
     public List<CasoResponseDTO> listarMisCasos(int page, int size) {
-        // P0-B2: la persona es la del token; delega en el listado por
-        // persona, que ya aplica verificarMismaPersona (pasa: es uno mismo).
+        // P0-B2: la persona es la del token. Corrección de visibilidad
+        // (11-dic-2026): el listado sigue el mismo alcance que
+        // verificarAccesoACaso ya daba al detalle — SUPER_ADMIN todos
+        // los casos activos, ADMINISTRADOR los de su firma (sin exigir
+        // vínculo propio: antes el admin sin casos vinculados veía la
+        // lista vacía aunque podía abrir cada caso de su firma).
+        // ABOGADO y demás personal conservan el alcance por vínculo
+        // autorizado; CLIENTE sigue rechazado por exigirPersonalDeFirma
+        // (403, igual que antes vía verificarMismaPersona).
+        contextoSeguridad.exigirPersonalDeFirma();
+        if (contextoSeguridad.esSuperAdmin()) {
+            return aResponse(casoRepository.findCasosActivos(Paginacion.crear(page, size)));
+        }
+        if (contextoSeguridad.esAdmin()) {
+            Optional<Integer> idFirma = contextoSeguridad.idFirmaAutenticada();
+            if (idFirma.isPresent()) {
+                return aResponse(casoRepository.findCasosActivosPorFirma(
+                        idFirma.get(), Paginacion.crear(page, size)));
+            }
+            // Bootstrap: admin sin firma resoluble, alcance global como
+            // en verificarAccesoACaso (nunca 403 en el listado).
+            return aResponse(casoRepository.findCasosActivos(Paginacion.crear(page, size)));
+        }
         return listarVinculadosPersonaAutorizado(contextoSeguridad.idPersonaAutenticada(), page, size);
     }
 

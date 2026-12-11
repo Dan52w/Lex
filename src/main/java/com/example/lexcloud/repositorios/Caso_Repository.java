@@ -190,6 +190,27 @@ public interface Caso_Repository extends JpaRepository<Caso, Integer> {
             Q_BUSCAR_POR_CLIENTE + " AND c.firma.id = :firmaId";
     String Q_BUSCAR_POR_CLIENTE_FIRMA_PAG = Q_BUSCAR_POR_CLIENTE_FIRMA + " ORDER BY c.id";
 
+    // =========================================================================
+    // Visibilidad de listados por rol (corrección demo 11-dic-2026): el
+    // ADMINISTRADOR lista los casos de SU firma y el SUPER_ADMIN todos,
+    // sin exigir vínculo propio (mismo alcance que verificarAccesoACaso
+    // ya daba al detalle). El caso raíz del sistema (id 1) nunca se lista.
+    // Solo variante paginada: el servicio siempre llama con Pageable.
+    // =========================================================================
+
+    String Q_CASOS_ACTIVOS_POR_FIRMA =
+            "SELECT c FROM Caso c " +
+            "WHERE c.firma.id = :firmaId " +
+            "AND c.activo = true " +
+            "AND c.id <> 1";
+    String Q_CASOS_ACTIVOS_POR_FIRMA_PAG = Q_CASOS_ACTIVOS_POR_FIRMA + " ORDER BY c.id";
+
+    String Q_CASOS_ACTIVOS =
+            "SELECT c FROM Caso c " +
+            "WHERE c.activo = true " +
+            "AND c.id <> 1";
+    String Q_CASOS_ACTIVOS_PAG = Q_CASOS_ACTIVOS + " ORDER BY c.id";
+
     /**
      * Recupera todos los casos activos con vínculo en estado AUTORIZADO
      * para un usuario (persona) específico.
@@ -403,6 +424,16 @@ public interface Caso_Repository extends JpaRepository<Caso, Integer> {
             @Param("personaId") Integer personaId,
             @Param("firmaId") Integer firmaId,
             Pageable pageable);
+
+    /** Casos activos de una firma (listado del ADMINISTRADOR). */
+    @Query(Caso_Repository.Q_CASOS_ACTIVOS_POR_FIRMA_PAG)
+    List<Caso> findCasosActivosPorFirma(
+            @Param("firmaId") Integer firmaId,
+            Pageable pageable);
+
+    /** Casos activos de todas las firmas (listado del SUPER_ADMIN). */
+    @Query(Caso_Repository.Q_CASOS_ACTIVOS_PAG)
+    List<Caso> findCasosActivos(Pageable pageable);
 
     @Query(Caso_Repository.Q_CASOS_AUTORIZADOS_POR_ABOGADO_Y_CLIENTE_FIRMA_PAG)
     List<Caso> findCasosAutorizadosPorAbogadoYClienteYFirma(

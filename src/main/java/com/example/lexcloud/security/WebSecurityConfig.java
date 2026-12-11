@@ -6,6 +6,7 @@ import com.example.lexcloud.security.jwt.JwtUtil;
 import com.example.lexcloud.security.service.TokenRevocadoService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
@@ -127,6 +128,22 @@ public class WebSecurityConfig {
                         // aquí, el bootstrap sería imposible: no habría cuenta
                         // con la que autenticarse.
                         auth.requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
+                                // Fase 2A-2 — la descarga por enlace firmado se
+                                // autentica con el token de un solo uso (query
+                                // param), no con Bearer: el endpoint valida el
+                                // token, lo consume y audita la descarga; sin
+                                // token válido es 404. Solo esta ruta EXACTA es
+                                // pública: /api/documentos/descargar/{id} sigue
+                                // exigiendo Bearer (el AuthTokenFilter no
+                                // bloquea: sin Bearer la petición sigue sin
+                                // autenticar y la decide esta regla).
+                                .requestMatchers(HttpMethod.GET, "/api/documentos/descargar").permitAll()
+                                // Fase 3 — /health es público a propósito:
+                                // Render lo usa como healthCheckPath y
+                                // UptimeRobot como keep-alive. Solo verifica
+                                // conectividad con la BD y responde UP/DOWN
+                                // sin exponer detalles internos.
+                                .requestMatchers(HttpMethod.GET, "/health").permitAll()
                                 .anyRequest().authenticated()
                 );
 

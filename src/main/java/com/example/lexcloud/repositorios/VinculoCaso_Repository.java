@@ -75,6 +75,14 @@ public interface VinculoCaso_Repository extends JpaRepository<Vinculo_Caso, Inte
     boolean existsByPersonaFirma_IdAndCaso_IdAndEstado(
             Integer personaId, Integer casoId, EstadoVinculo estado);
 
+    // Fase 2B-2: verificar si una FICHA DE CLIENTE tiene vínculo
+    // autorizado con un caso. La usa la guarda del portal
+    // (ContextoSeguridad.verificarAccesoACasoComoCliente): el acceso del
+    // cliente se decide por su ficha (vinculo_casos.id_cliente), nunca
+    // por su persona como personaFirma ni por su firma.
+    boolean existsByCliente_IdAndCaso_IdAndEstado(
+            Integer clienteId, Integer casoId, EstadoVinculo estado);
+
     // 2b. Verificar si ya existe un vínculo para la misma persona, cliente y caso
     // (la BD tiene UNIQUE sobre esa terna; el servicio lo comprueba antes para
     // devolver 409 con mensaje claro en vez de la violación genérica).
@@ -159,4 +167,18 @@ public interface VinculoCaso_Repository extends JpaRepository<Vinculo_Caso, Inte
     // La rama global sin firma (C8) sigue cerrada para el resto.
     @Query(Q_PENDIENTES_GLOBAL_PAG)
     List<Vinculo_Caso> findPendientesAutorizacion(Pageable pageable);
+
+    // =========================================================================
+    // Fase 2B-1: carga de un abogado = número de casos ABIERTOS en los que
+    // tiene un vínculo AUTORIZADO. DISTINCT por caso: una persona solo
+    // puede tener un vínculo por caso (UNIQUE persona/cliente/caso en BD),
+    // pero los datos viejos con varios clientes por caso (M18, solo hacia
+    // adelante) podrían duplicar el conteo sin el DISTINCT. El caso raíz
+    // (id 1) no es un caso real y no suma carga.
+    // =========================================================================
+    @Query("SELECT COUNT(DISTINCT vc.caso.id) FROM Vinculo_Caso vc " +
+            "WHERE vc.personaFirma.id = :personaId " +
+            "AND vc.estado = com.example.lexcloud.entidades.EstadoVinculo.AUTORIZADO " +
+            "AND vc.caso.activo = true AND vc.caso.id <> 1")
+    long contarCasosAbiertosAutorizados(@Param("personaId") Integer personaId);
 }

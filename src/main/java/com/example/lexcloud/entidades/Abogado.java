@@ -52,6 +52,19 @@ public class Abogado {
     @Column(name = "activo", nullable = false)
     private Boolean activo = true;
 
+    /**
+     * Distrito judicial de cobertura del abogado (Fase 2B-1, migración
+     * V9). Texto libre normalizado por el servicio (trim; blanco = NULL),
+     * máx. 100 caracteres. Nullable: un abogado sin distrito no es
+     * candidato a ninguna asignación por distrito. Compatible con el
+     * distrito del caso cuando coincide tras normalizar (sin espacios
+     * extremos, sin distinción de mayúsculas/minúsculas); no hay tabla
+     * catálogo (ver V9: decisión documentada).
+     */
+    @Size(max = 100)
+    @Column(name = "distrito_judicial", length = 100)
+    private String distritoJudicial;
+
     public Set<Equipo_Abogados> getEquiposAbogados() {
         return equiposAbogados;
     }
@@ -114,6 +127,14 @@ public class Abogado {
 
     public void setActivo(Boolean activo) {
         this.activo = activo;
+    }
+
+    public String getDistritoJudicial() {
+        return distritoJudicial;
+    }
+
+    public void setDistritoJudicial(String distritoJudicial) {
+        this.distritoJudicial = distritoJudicial;
     }
 
     // Igualdad por identidad de BD: dos instancias representan la misma

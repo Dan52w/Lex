@@ -1,11 +1,13 @@
 package com.example.lexcloud.api;
 
 import com.example.lexcloud.dto.request.CasoRequestDTO;
+import com.example.lexcloud.dto.response.AsignacionDistritoResponseDTO;
 import com.example.lexcloud.dto.response.CasoResponseDTO;
 import com.example.lexcloud.service.CasoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -55,6 +57,25 @@ public class CasoController {
     public ResponseEntity<Void> reactivar(@PathVariable Integer id) {
         casoService.reactivarCaso(id);
         return ResponseEntity.noContent().build();
+    }
+
+    // Fase 2B-1: asignación por distrito judicial (POST /{id}/asignar-por-distrito).
+    // Solo admin o Principal autorizado del caso. La regla fina no se puede
+    // expresar con hasRole —necesita consultar a BD si el llamador es el
+    // Principal AUTORIZADO de ESTE caso—, así que el @PreAuthorize solo
+    // exige autenticación y la guarda vive en el servicio
+    // (verificarAccesoACaso + exigirAdminOPrincipalAutorizado), igual que
+    // desactivar/reactivar en este mismo controlador y autorizar en
+    // VinculoCasoController, que tampoco llevan @PreAuthorize de rol. El
+    // @PreAuthorize de rol (hasRole ADMINISTRADOR) solo se usa en los
+    // controladores donde la regla ES por rol (p. ej. AbogadoController);
+    // aquí excluiría al Principal no-admin, que sí puede asignar.
+    // Siempre 200 cuando el intento se procesó, también sin disponibilidad
+    // (asignado=false + alerta en app); ver CasoService.asignarPorDistrito.
+    @PreAuthorize("isAuthenticated()")
+    @PostMapping("/{id}/asignar-por-distrito")
+    public ResponseEntity<AsignacionDistritoResponseDTO> asignarPorDistrito(@PathVariable Integer id) {
+        return ResponseEntity.ok(casoService.asignarPorDistrito(id));
     }
 
     // P0-B2: mis casos (canónico del front): la persona es la del token,

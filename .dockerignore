@@ -1,0 +1,10 @@
+# Fase 3 — nada de esto entra en el contexto de build de Docker.
+# Lo crítico es la primera línea: sin ella, `COPY src src` horneaba el
+# application.properties real (con credenciales) dentro de la imagen.
+src/main/resources/application.properties
+**/application.properties
+.env
+uploads/
+.git
+.gradle
+build/

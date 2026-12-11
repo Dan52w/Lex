@@ -96,4 +96,25 @@ public interface Abogado_Repository extends JpaRepository<Abogado, Integer> {
     @Query("SELECT a FROM Abogado a WHERE a.persona.activo = true AND a.activo = true " +
             "ORDER BY a.id")
     List<Abogado> findAllActivos(Pageable pageable);
+
+    // =========================================================================
+    // Fase 2B-1: candidatos a asignación por distrito judicial.
+    // Abogados ACTIVOS (registro de abogado y persona) de la firma, con
+    // distrito de cobertura compatible con el distrito pedido. La
+    // comparación es normalizada (sin espacios extremos, sin distinción de
+    // mayúsculas/minúsculas): la BD guarda el distrito tal como se escribió
+    // (trim) y la equivalencia se decide aquí. Sin filtro por especialidad:
+    // el distrito es el único criterio de cobertura; el desempate por menor
+    // carga de casos abiertos lo hace el servicio (no es expresable con un
+    // ORDER BY simple: la carga es un COUNT sobre vinculo_casos).
+    // JOIN FETCH a.persona: el servicio lee id, activo y nombre de la
+    // persona de cada candidato sin N+1.
+    // =========================================================================
+    @Query("SELECT a FROM Abogado a JOIN FETCH a.persona " +
+            "WHERE a.firma.id = :firmaId AND a.activo = true AND a.persona.activo = true " +
+            "AND a.distritoJudicial IS NOT NULL " +
+            "AND UPPER(TRIM(a.distritoJudicial)) = UPPER(TRIM(:distrito)) " +
+            "ORDER BY a.id")
+    List<Abogado> findActivosPorFirmaYDistrito(@Param("firmaId") Integer firmaId,
+                                               @Param("distrito") String distrito);
 }

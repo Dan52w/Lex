@@ -9,6 +9,7 @@ import com.example.lexcloud.entidades.Persona;
 import com.example.lexcloud.entidades.Rol;
 import com.example.lexcloud.repositorios.Abogado_Repository;
 import com.example.lexcloud.repositorios.Caso_Repository;
+import com.example.lexcloud.repositorios.Cliente_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.VinculoCaso_Repository;
 import jakarta.persistence.EntityNotFoundException;
@@ -39,6 +40,26 @@ import java.util.Optional;
  *       personas de su firma. Nunca crea otra firma ni otro admin.</li>
  *   <li>El resto (abogado sin admin y demás roles): operativo en su firma;
  *       no crea usuarios ni logins.</li>
+ *   <li>{@code CLIENTE} (Fase 2B-2, V10): NO es personal de firma y NO usa
+ *       ninguna de las ramas por firma de este archivo. Su alcance es su
+ *       ficha ({@code clientes.id_persona}): solo los casos con vínculo
+ *       AUTORIZADO de esa ficha. Su persona lleva {@code personas.id_firma}
+ *       para que el admin pueda registrar su login, así que sin una guarda
+ *       explícita las guardas por firma le darían acceso a todos los casos
+ *       de su firma. Por eso (Fase 2B-FIX, G1) TODAS las guardas por firma
+ *       de esta clase rechazan al rol {@code CLIENTE} con 403
+ *       ({@link #exigirPersonalDeFirma()}) ANTES de resolver nada, y el
+ *       portal sigue usando SOLO
+ *       {@link #verificarAccesoACasoComoCliente(Integer)}, que no pasa por
+ *       esa guarda.</li>
+ *   <li>Violación de rol (Fase 2B-FIX, G1): un {@code CLIENTE} que llega a
+ *       una guarda por firma recibe 403, no 404 neutro. El 404 neutro es
+ *       para "existe pero no tienes acceso" DENTRO del mismo rol (entre
+ *       firmas, o entre fichas dentro del portal); negar el rol con 403 no
+ *       crea oráculo, porque el rechazo ocurre ANTES de cargar el recurso
+ *       y es idéntico exista o no el recurso pedido. Es el mismo código que
+ *       ya usan {@link #exigirAdminOPrincipalAutorizado(Integer)} y los
+ *       {@code @PreAuthorize} de rol.</li>
  *   <li>El administrador lo decide el flag {@code Rol.esAdmin} (migración V4),
  *       no el nombre del rol: comparar nombres es frágil y el nombre en el JWT
  *       puede quedar desactualizado si el rol cambia tras el login. La
@@ -75,6 +96,9 @@ public class ContextoSeguridad {
     /** Nombre exacto del rol administrador de firma (seed de la migración V4). */
     public static final String ROL_ADMINISTRADOR = "ADMINISTRADOR";
 
+    /** Nombre exacto del rol cliente del portal (seed de la migración V10). */
+    public static final String ROL_CLIENTE = "CLIENTE";
+
     /**
      * Verdadero si el rol es de nivel administrador: flag {@code es_admin}
      * o nombre {@code ADMINISTRADOR} / {@code SUPER_ADMIN}. El nombre se
@@ -97,19 +121,28 @@ public class ContextoSeguridad {
                 && ROL_SUPER_ADMIN.equalsIgnoreCase(rol.getNombre().trim());
     }
 
+    /** Verdadero si el rol es el cliente del portal (por NOMBRE exacto). */
+    public static boolean esRolCliente(Rol rol) {
+        return rol != null && rol.getNombre() != null
+                && ROL_CLIENTE.equalsIgnoreCase(rol.getNombre().trim());
+    }
+
     private final Abogado_Repository abogadoRepository;
     private final Caso_Repository casoRepository;
     private final VinculoCaso_Repository vinculoCasoRepository;
     private final Persona_Repository personaRepository;
+    private final Cliente_Repository clienteRepository;
 
     public ContextoSeguridad(Abogado_Repository abogadoRepository,
                              Caso_Repository casoRepository,
                              VinculoCaso_Repository vinculoCasoRepository,
-                             Persona_Repository personaRepository) {
+                             Persona_Repository personaRepository,
+                             Cliente_Repository clienteRepository) {
         this.abogadoRepository = abogadoRepository;
         this.casoRepository = casoRepository;
         this.vinculoCasoRepository = vinculoCasoRepository;
         this.personaRepository = personaRepository;
+        this.clienteRepository = clienteRepository;
     }
 
     /** Id de persona del usuario autenticado (el id que el login devuelve al front). */
@@ -165,6 +198,110 @@ public class ContextoSeguridad {
         return personaRepository.findById(idPersonaAutenticada())
                 .map(persona -> esRolSuperAdmin(persona.getRol()))
                 .orElse(false);
+    }
+
+    /**
+     * Verdadero si el usuario autenticado tiene el rol {@code CLIENTE},
+     * por NOMBRE de rol, resuelto contra la base de datos como
+     * {@link #esSuperAdmin()} (el nombre en el JWT puede quedar
+     * desactualizado si el rol cambia tras el login). Un CLIENTE nunca
+     * es admin ({@code roles.es_admin = FALSE}, V10), así que
+     * {@link #esAdmin()} ya devuelve false para él; este método existe
+     * para distinguirlo del personal de firma no-admin.
+     */
+    public boolean esCliente() {
+        return personaRepository.findById(idPersonaAutenticada())
+                .map(persona -> esRolCliente(persona.getRol()))
+                .orElse(false);
+    }
+
+    /**
+     * Exige personal de firma (Fase 2B-FIX, G1): el rol {@code CLIENTE} no
+     * es personal de firma y NO puede usar ninguna guarda por firma. Su
+     * persona lleva {@code personas.id_firma} (para que el admin pueda
+     * registrar su login), así que sin este rechazo
+     * {@link #verificarAccesoACaso(Integer)} y compañía le darían acceso a
+     * todos los casos de su firma, y
+     * {@link #resolverIdFirmaEfectiva(Integer)} + {@link #verificarMismaFirma(Integer)}
+     * le dejarían crear casos y hacerse Principal AUTORIZADO de ellos.
+     *
+     * <p>Se llama como PRIMERA sentencia de cada guarda por firma de esta
+     * clase (acceso a caso/abogado/cliente, misma firma/persona, firma
+     * efectiva/requerida y admin-o-Principal): un solo punto que cubre los
+     * 27 call sites de {@code verificarAccesoACaso} y el resto de entradas
+     * por firma, sin tocar cada servicio. El rechazo es
+     * {@link SecurityException} → 403 (violación de rol, no 404 neutro:
+     * ocurre antes de cargar el recurso, así que no filtra si existe).
+     * Resuelto contra la base de datos como {@link #esSuperAdmin()}.
+     *
+     * <p>NO se llama desde {@link #idFirmaAutenticada()}: el login, el
+     * logout y {@code GET /api/auth/me} la usan para TODOS los roles
+     * (incluido {@code CLIENTE}) y deben seguir funcionando. Tampoco desde
+     * {@link #resolverClienteAutenticado()} ni
+     * {@link #verificarAccesoACasoComoCliente(Integer)}: son las guardas
+     * propias del portal, el único sitio donde el {@code CLIENTE} existe.
+     */
+    public void exigirPersonalDeFirma() {
+        if (esCliente()) {
+            throw new SecurityException(
+                    "El rol CLIENTE no tiene acceso a los recursos del personal de firma.");
+        }
+    }
+
+    /**
+     * Ficha de cliente del usuario autenticado (Fase 2B-2, V10).
+     * Resuelve por {@code clientes.id_persona} = persona del token.
+     * Fail-closed: sin ficha vinculada, o con la ficha inactiva, lanza
+     * {@link EntityNotFoundException} genérico (indistinguible de "no
+     * existe"), nunca un 403 que confirme nada ni un null que el
+     * llamador pueda olvidar comprobar. La inactividad de la ficha
+     * cierra el portal igual que la falta de vínculo: un cliente dado
+     * de baja no ve ni sus casos viejos.
+     */
+    public Cliente resolverClienteAutenticado() {
+        Integer yo = idPersonaAutenticada();
+        return clienteRepository.findByIdPersona(yo)
+                .filter(cliente -> Boolean.TRUE.equals(cliente.getActivo()))
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+    }
+
+    /**
+     * Exige acceso a un caso COMO CLIENTE (Fase 2B-2): el caso debe
+     * existir, estar activo y tener un vínculo AUTORIZADO con la ficha
+     * del cliente autenticado. Cualquier otra situación (caso
+     * inexistente, inactivo, sin vínculo, vínculo pendiente/rechazado,
+     * caso de otro cliente o de otra firma, cliente sin ficha) es el
+     * mismo {@link EntityNotFoundException} genérico: 404 neutro, nunca
+     * 403 con oráculo. Devuelve la ficha resuelta para que el servicio
+     * no tenga que resolverla dos veces.
+     *
+     * <p>NO delega en {@link #verificarAccesoACaso(Integer)}: esa guarda
+     * resuelve por firma y un CLIENTE con {@code personas.id_firma}
+     * pasaría por cualquier caso de su firma. El portal usa SOLO esta
+     * guarda; ningún otro servicio la usa (el personal de firma sigue
+     * por la guarda por firma/vínculo de personal).</p>
+     */
+    public Cliente verificarAccesoACasoComoCliente(Integer idCaso) {
+        if (idCaso == null) {
+            throw new IllegalArgumentException("Debe indicar el caso.");
+        }
+        // Fase 2B-FIX (N5): el caso raíz del sistema (id 1) nunca admite
+        // esta operación, igual que en verificarAccesoACaso. 404 neutro,
+        // como el resto de esta guarda (nunca 403 con oráculo).
+        if (idCaso == 1) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        Cliente cliente = resolverClienteAutenticado();
+        Caso caso = casoRepository.findById(idCaso)
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        if (!Boolean.TRUE.equals(caso.getActivo())) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        if (!vinculoCasoRepository.existsByCliente_IdAndCaso_IdAndEstado(
+                cliente.getId(), idCaso, EstadoVinculo.AUTORIZADO)) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        return cliente;
     }
 
     /**
@@ -228,6 +365,8 @@ public class ContextoSeguridad {
      * o por una variante global del repositorio.
      */
     public Integer idFirmaAutenticadaRequerida() {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma.
+        exigirPersonalDeFirma();
         return idFirmaAutenticada()
                 .orElseThrow(() -> new SecurityException(
                         "El usuario autenticado no tiene una firma asociada."));
@@ -239,6 +378,9 @@ public class ContextoSeguridad {
      * filtrado por firma lo hace el servicio que llama).
      */
     public void verificarMismaPersona(Integer idPersona) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma (sus
+        // listados y su perfil viven en el portal, no en estas vías).
+        exigirPersonalDeFirma();
         if (idPersona == null) {
             throw new IllegalArgumentException("Debe indicar la persona.");
         }
@@ -264,6 +406,8 @@ public class ContextoSeguridad {
      * </ul>
      */
     public void verificarMismaFirma(Integer idFirma) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma.
+        exigirPersonalDeFirma();
         if (idFirma == null) {
             throw new IllegalArgumentException("Debe indicar la firma.");
         }
@@ -298,6 +442,10 @@ public class ContextoSeguridad {
      * admin bootstrap y el súper admin, que no tienen firma propia.
      */
     public Integer resolverIdFirmaEfectiva(Integer idFirmaExplicita) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma. Sin esto,
+        // POST /api/casos resolvía la firma del CLIENTE y lo dejaba crear
+        // casos (y hacerse Principal AUTORIZADO de ellos).
+        exigirPersonalDeFirma();
         Optional<Integer> propia = idFirmaAutenticada();
         if (idFirmaExplicita != null) {
             if (propia.isPresent() && !propia.get().equals(idFirmaExplicita)) {
@@ -331,6 +479,8 @@ public class ContextoSeguridad {
      * </ul>
      */
     public void verificarAccesoAAbogado(Abogado abogado) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma.
+        exigirPersonalDeFirma();
         if (abogado == null) {
             throw new EntityNotFoundException("Recurso no encontrado");
         }
@@ -377,6 +527,8 @@ public class ContextoSeguridad {
      * cualquier cliente.
      */
     public void verificarAccesoACliente(Cliente cliente) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma.
+        exigirPersonalDeFirma();
         if (cliente == null) {
             throw new EntityNotFoundException("Recurso no encontrado");
         }
@@ -407,6 +559,10 @@ public class ContextoSeguridad {
      * en sus lotes correspondientes).</p>
      */
     public void verificarAccesoACaso(Integer idCaso) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma. Va ANTES
+        // de cargar el caso: el 403 es idéntico exista o no el recurso
+        // (sin oráculo) y cubre los 27 call sites de esta guarda a la vez.
+        exigirPersonalDeFirma();
         if (idCaso == null) {
             throw new IllegalArgumentException("Debe indicar el caso.");
         }
@@ -444,6 +600,11 @@ public class ContextoSeguridad {
      * servicios).
      */
     public void exigirAdminOPrincipalAutorizado(Integer idCaso) {
+        // Fase 2B-FIX (G1): el CLIENTE no es personal de firma. Sin esto,
+        // un CLIENTE que se hizo Principal AUTORIZADO por el hueco de
+        // creación (antes del cierre) seguiría pasando esta guarda en ese
+        // caso; el vínculo Principal de un CLIENTE nunca es legítimo.
+        exigirPersonalDeFirma();
         if (esAdmin()) {
             return;
         }

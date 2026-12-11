@@ -6,6 +6,7 @@ import com.example.lexcloud.service.RolService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,6 +21,10 @@ public class RolController {
         this.rolService = rolService;
     }
 
+    // Fusión Fase 1A (B3): las escrituras de roles son SOLO súper admin
+    // (la guarda vive también en el servicio; doble capa, mismo criterio).
+    // Las lecturas quedan abiertas a cualquier autenticado.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<RolResponseDTO> crear(@Valid @RequestBody RolRequestDTO request) {
         return new ResponseEntity<>(rolService.guardar(request), HttpStatus.CREATED);
@@ -53,11 +58,13 @@ public class RolController {
         return ResponseEntity.ok(rolService.listarPorNombre(nombre, page, size));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<RolResponseDTO> actualizar(@PathVariable Integer id, @Valid @RequestBody RolRequestDTO request) {
         return ResponseEntity.ok(rolService.actualizar(id, request));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         rolService.eliminar(id);

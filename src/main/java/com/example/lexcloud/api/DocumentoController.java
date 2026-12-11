@@ -2,12 +2,16 @@ package com.example.lexcloud.api;
 
 import com.example.lexcloud.dto.request.DocumentoRequestDTO;
 import com.example.lexcloud.dto.response.DocumentoResponseDTO;
+import com.example.lexcloud.dto.response.EnlaceDescargaResponseDTO;
 import com.example.lexcloud.entidades.Caso;
 import com.example.lexcloud.repositorios.Caso_Repository;
 import com.example.lexcloud.repositorios.TipoDocumento_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.DocumentoService;
+import com.example.lexcloud.service.EnlaceDescargaService;
 import com.example.lexcloud.service.FileStorageService;
+import com.example.lexcloud.service.NotificacionService;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
@@ -20,6 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -34,17 +39,26 @@ public class DocumentoController {
     private final ContextoSeguridad contextoSeguridad;
     private final Caso_Repository casoRepository;
     private final TipoDocumento_Repository tipoDocumentoRepository;
+    private final AuditoriaSeguridadService auditoriaService;
+    private final NotificacionService notificacionService;
+    private final EnlaceDescargaService enlaceDescargaService;
 
     public DocumentoController(DocumentoService documentoService,
                                FileStorageService fileStorageService,
                                ContextoSeguridad contextoSeguridad,
                                Caso_Repository casoRepository,
-                               TipoDocumento_Repository tipoDocumentoRepository) {
+                               TipoDocumento_Repository tipoDocumentoRepository,
+                               AuditoriaSeguridadService auditoriaService,
+                               NotificacionService notificacionService,
+                               EnlaceDescargaService enlaceDescargaService) {
         this.documentoService = documentoService;
         this.fileStorageService = fileStorageService;
         this.contextoSeguridad = contextoSeguridad;
         this.casoRepository = casoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
+        this.auditoriaService = auditoriaService;
+        this.notificacionService = notificacionService;
+        this.enlaceDescargaService = enlaceDescargaService;
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -75,6 +89,10 @@ public class DocumentoController {
         // deshacer una subida con una transacción).
         try {
             DocumentoResponseDTO response = documentoService.guardar(request, rutaRelativa, pesoEnBytes);
+            // Fase 2A-2: la subida correcta se notifica a los responsables
+            // del caso (best-effort: un fallo de notificación no revierte
+            // la subida ni cambia la respuesta 201).
+            notificarSubidaDocumento(response);
             return new ResponseEntity<>(response, HttpStatus.CREATED);
         } catch (RuntimeException e) {
             try {
@@ -144,10 +162,108 @@ public class DocumentoController {
         DocumentoResponseDTO dto = documentoService.buscarPorId(id);
         Resource recurso = fileStorageService.cargarArchivo(dto.direccion());
 
-        // La extensión real del archivo está en la ruta almacenada, no en la categoría (tipoDocumento)
-        String extension = extraerExtension(dto.direccion());
+        // Fusión Fase 1A (A3): la descarga queda en auditoria_seguridad
+        // (fail-closed: si la auditoría falla, el archivo no se entrega).
+        // Se registra DESPUÉS de cargar el archivo con éxito: un intento
+        // que falla por archivo inexistente o sin acceso no es una descarga.
+        // La firma se resuelve desde el caso del documento; el actor lo
+        // resuelve el servicio desde la sesión.
+        Integer idFirma = casoRepository.findById(dto.id_Caso())
+                .map(caso -> caso.getFirma() != null ? caso.getFirma().getId() : null)
+                .orElse(null);
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_DOCUMENTO_DESCARGADO,
+                "DOCUMENTO", dto.id(), idFirma,
+                "Documento descargado: " + dto.nombre());
 
-        String base = (dto.nombre() == null || dto.nombre().isBlank()) ? "documento" : dto.nombre();
+        return responderConArchivo(recurso, dto.nombre(), dto.direccion());
+    }
+
+    /**
+     * Fase 2A-2: genera un enlace firmado de descarga para un documento.
+     * Exige Bearer y acceso al caso (lo verifica el servicio); el enlace
+     * resultante se canjea sin Bearer en {@code GET /descargar}.
+     */
+    @PostMapping("/{id}/enlace")
+    public ResponseEntity<EnlaceDescargaResponseDTO> generarEnlaceDescarga(@PathVariable Integer id) {
+        EnlaceDescargaService.EnlaceGenerado enlace = enlaceDescargaService.generarEnlace(id);
+        // La URL absoluta se construye desde la petición que generó el
+        // enlace; la relativa es la que el front une a NEXT_PUBLIC_API_URL
+        // (detrás de un proxy sin ForwardedHeaderFilter el host absoluto
+        // podría ser el interno: la relativa siempre es correcta).
+        String urlRelativa = ServletUriComponentsBuilder.fromPath("/api/documentos/descargar")
+                .queryParam("token", enlace.token()).build().toUriString();
+        String url = ServletUriComponentsBuilder.fromCurrentContextPath()
+                .path("/api/documentos/descargar")
+                .queryParam("token", enlace.token()).build().toUriString();
+        return ResponseEntity.ok(new EnlaceDescargaResponseDTO(url, urlRelativa, enlace.expiraEn()));
+    }
+
+    /**
+     * Fase 2A-2: descarga por enlace firmado (token de un solo uso,
+     * 10 minutos). Sin Bearer: el token ES la credencial (ruta pública
+     * en WebSecurityConfig solo para esta ruta exacta;
+     * {@code /descargar/{id}} sigue exigiendo Bearer). El token ausente,
+     * inválido, usado, expirado o de persona desactivada es 404, igual
+     * que la descarga con Bearer ante un documento sin acceso (G-F:
+     * sin {@code token} ya no es 400 por parámetro ausente, porque el
+     * parámetro es opcional y {@code consumirToken(null)} es 404).
+     * La auditoría es
+     * la misma (DOCUMENTO_DESCARGADO, fail-closed): el canje ya consumió
+     * el token antes de cargar el archivo, así que si la auditoría
+     * fallara no se entregaría el archivo y habría que generar otro
+     * enlace (lado seguro: el enlace nunca se reutiliza).
+     */
+    @GetMapping("/descargar")
+    public ResponseEntity<Resource> descargarConEnlace(@RequestParam(required = false) String token) {
+        EnlaceDescargaService.DescargaAutorizada resuelta = enlaceDescargaService.consumirToken(token);
+        Resource recurso = fileStorageService.cargarArchivo(resuelta.direccion());
+
+        // Misma auditoría que la descarga con Bearer (Fase 1A, A3):
+        // DESPUÉS de cargar el archivo con éxito, con el actor explícito
+        // (la persona que generó el enlace: el canje no corre con sesión,
+        // así que registrar() dejaría id_persona NULL). El detalle
+        // distingue la vía para la forense.
+        Integer idFirma = casoRepository.findById(resuelta.idCaso())
+                .map(caso -> caso.getFirma() != null ? caso.getFirma().getId() : null)
+                .orElse(null);
+        auditoriaService.registrarConActor(AuditoriaSeguridadService.ACCION_DOCUMENTO_DESCARGADO,
+                "DOCUMENTO", resuelta.idDocumento(), idFirma,
+                "Documento descargado por enlace firmado: " + resuelta.nombre(),
+                resuelta.idPersonaEmisor());
+
+        return responderConArchivo(recurso, resuelta.nombre(), resuelta.direccion());
+    }
+
+    /**
+     * Fase 2A-2: notifica la subida a los responsables del caso.
+     * Best-effort: la subida ya fue correcta; un fallo de notificación
+     * se registra y no revierte nada ni cambia la respuesta 201.
+     */
+    private void notificarSubidaDocumento(DocumentoResponseDTO response) {
+        try {
+            String tituloCaso = (response.tituloCaso() == null || response.tituloCaso().isBlank())
+                    ? "sin título" : response.tituloCaso();
+            notificacionService.notificarResponsablesDelCaso(response.id_Caso(),
+                    NotificacionService.TIPO_DOCUMENTO_SUBIDO,
+                    "Nuevo documento en el caso «" + tituloCaso + "»",
+                    "Se subió el documento «" + response.nombre() + "» al caso «" + tituloCaso + "».");
+        } catch (RuntimeException e) {
+            log.warn("No se pudo notificar la subida del documento {}: {}",
+                    response.id(), e.getMessage());
+        }
+    }
+
+    /**
+     * Respuesta de descarga común a la vía con Bearer y a la vía por
+     * enlace firmado: Content-Type por la extensión REAL de la ruta
+     * almacenada (no por la categoría) y Content-Disposition attachment
+     * con el nombre codificado (M10: el builder codifica RFC 5987).
+     */
+    private ResponseEntity<Resource> responderConArchivo(Resource recurso, String nombre, String direccion) {
+        // La extensión real del archivo está en la ruta almacenada, no en la categoría (tipoDocumento)
+        String extension = extraerExtension(direccion);
+
+        String base = (nombre == null || nombre.isBlank()) ? "documento" : nombre;
         String nombreConExtension = (!extension.isEmpty() && !base.toLowerCase().endsWith("." + extension))
                 ? base + "." + extension
                 : base;

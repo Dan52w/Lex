@@ -304,6 +304,11 @@ public class EquipoAbogadoServiceImpl implements EquipoAbogadoService {
      * idFirmaAutenticadaRequerida().
      */
     private Integer firmaDeAlcanceONullParaAdminSinFirma() {
+        // Fase 2B-FIX (G1): los listados de equipo son personal de firma;
+        // sin esta guarda un CLIENTE con firma veía las asignaciones de
+        // TODA su firma (esta vía no pasa por verificarAccesoAAbogado ni
+        // por verificarMismaPersona: la firma presente se devolvía tal cual).
+        contextoSeguridad.exigirPersonalDeFirma();
         Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
         if (firma.isPresent()) {
             return firma.get();

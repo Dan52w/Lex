@@ -250,6 +250,10 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
     @Override
     @Transactional(readOnly = true)
     public List<VinculoCasoResponseDTO> listarPendientesAutorizacion(int page, int size) {
+        // Fase 2B-FIX (G1): los pendientes de una firma son personal de
+        // firma; sin esta guarda un CLIENTE listaba TODOS los pendientes
+        // de su firma (esta vía no pasa por verificarAccesoACaso).
+        contextoSeguridad.exigirPersonalDeFirma();
         // C8: la rama global (pendientes de TODAS las firmas) desaparece.
         // Si la firma del usuario es resoluble, ve los pendientes de su firma.
         // M26: si NO es resoluble (personal sin registro de abogado), ve los
@@ -441,8 +445,13 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
      * AUTORIZADO del caso. Para las transiciones de estado (C7) se usa
      * dentro de {@link #cargarParaGobierno(Integer)}, que además deniega la
      * auto-autorización; para eliminar (A9) se usa directamente.
+     * H4 (Fase 3): primera sentencia delegada en la guarda central de rol,
+     * para que el rechazo al CLIENTE sea por construcción y no dependa del
+     * orden de los call sites (verificarAccesoACaso previo). No-op para
+     * personal de firma.
      */
     private void exigirAdminOPrincipalAutorizado(Integer idCaso) {
+        contextoSeguridad.exigirPersonalDeFirma();
         if (contextoSeguridad.esAdmin()) {
             return;
         }

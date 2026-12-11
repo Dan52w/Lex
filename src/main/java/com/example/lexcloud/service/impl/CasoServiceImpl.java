@@ -2,24 +2,32 @@ package com.example.lexcloud.service.impl;
 
 import com.example.lexcloud.dto.mappers.CasoMapper;
 import com.example.lexcloud.dto.request.CasoRequestDTO;
+import com.example.lexcloud.dto.response.AsignacionDistritoResponseDTO;
 import com.example.lexcloud.dto.response.CasoResponseDTO;
 import com.example.lexcloud.entidades.*;
 import com.example.lexcloud.repositorios.*;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.CasoService;
 import com.example.lexcloud.service.GeneradorRadicados;
+import com.example.lexcloud.service.NotificacionService;
 import com.example.lexcloud.util.BusquedaUtil;
 import com.example.lexcloud.util.Paginacion;
 import com.example.lexcloud.util.Validaciones;
 import jakarta.persistence.EntityNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -52,6 +60,10 @@ public class CasoServiceImpl implements CasoService {
     private final CasoMapper casoMapper;
     private final ContextoSeguridad contextoSeguridad;
     private final GeneradorRadicados generadorRadicados;
+    private final AuditoriaSeguridadService auditoriaService;
+    private final NotificacionService notificacionService;
+
+    private static final Logger log = LoggerFactory.getLogger(CasoServiceImpl.class);
 
     public CasoServiceImpl(Caso_Repository casoRepository,
                            Estado_Repository estadoRepository,
@@ -65,7 +77,9 @@ public class CasoServiceImpl implements CasoService {
                            Firma_Repository firmaRepository,
                            CasoMapper casoMapper,
                            ContextoSeguridad contextoSeguridad,
-                           GeneradorRadicados generadorRadicados) {
+                           GeneradorRadicados generadorRadicados,
+                           AuditoriaSeguridadService auditoriaService,
+                           NotificacionService notificacionService) {
         this.casoRepository = casoRepository;
         this.estadoRepository = estadoRepository;
         this.subtipoRepository = subtipoRepository;
@@ -79,6 +93,8 @@ public class CasoServiceImpl implements CasoService {
         this.casoMapper = casoMapper;
         this.contextoSeguridad = contextoSeguridad;
         this.generadorRadicados = generadorRadicados;
+        this.auditoriaService = auditoriaService;
+        this.notificacionService = notificacionService;
     }
 
     @Override
@@ -109,6 +125,9 @@ public class CasoServiceImpl implements CasoService {
         }
 
         Caso caso = casoMapper.toEntity(request);
+        // Fase 2B-1: el mapper copia el distrito tal cual; se normaliza
+        // (trim; blanco = NULL) antes del primer insert.
+        caso.setDistritoJudicial(Validaciones.normalizarTextoOpcional(request.distritoJudicial()));
 
         // A4: no se puede crear un caso en estado terminal. Sin idEstado el
         // caso nace en el estado inicial SIN DEFINIR.
@@ -238,10 +257,19 @@ public class CasoServiceImpl implements CasoService {
         }
 
         String estadoAnterior = (oldCaso.getEstado() != null) ? oldCaso.getEstado().getNombre() : "Sin estado";
+        Integer estadoAnteriorId = (oldCaso.getEstado() != null) ? oldCaso.getEstado().getId() : null;
         String nombreCasoAnterior = (oldCaso.getTitulo() != null) ? oldCaso.getTitulo() : "Sin titulo";
 
         // CAMPOS PERMITIDOS DE ACTUALIZAR: título, descripción, fecha de
         // inicio, estado (con transición válida) y radicado judicial.
+        // Fase 2B-1: el distrito judicial también es actualizable. Null =
+        // sin cambio (como el resto de campos); cadena en blanco = se
+        // guarda NULL (limpia el distrito). No es un campo inmutable como
+        // subtipo, firma o padre (ver arriba).
+        if (request.distritoJudicial() != null) {
+            oldCaso.setDistritoJudicial(
+                    Validaciones.normalizarTextoOpcional(request.distritoJudicial()));
+        }
         if (request.titulo() != null) {
             oldCaso.setTitulo(request.titulo());
         }
@@ -291,6 +319,33 @@ public class CasoServiceImpl implements CasoService {
         // la persona del sistema, cuando no lo resuelve).
         registrarCambioEnHistorial(casoActualizado, contextoSeguridad.idPersonaAutenticada(),
                 "Actualización de datos. Estado anterior: " + estadoAnterior + ". Título anterior: " + nombreCasoAnterior);
+
+        // Fusión Fase 1A (A3): el cambio de estado queda en
+        // auditoria_seguridad (fail-closed: misma transacción que la
+        // actualización; si la auditoría falla, el cambio se revierte).
+        // Solo cuando el estado cambia de verdad (mismo estado = no-op
+        // permitido, sin registro): el resto de la actualización ya queda
+        // en Historial_Cambio.
+        String estadoNuevo = null;
+        if (request.idEstado() != null && !request.idEstado().equals(estadoAnteriorId)) {
+            estadoNuevo = (casoActualizado.getEstado() != null)
+                    ? casoActualizado.getEstado().getNombre() : "Sin estado";
+            auditoriaService.registrar(AuditoriaSeguridadService.ACCION_CAMBIO_ESTADO_CASO,
+                    "CASO", casoActualizado.getId(),
+                    casoActualizado.getFirma() != null ? casoActualizado.getFirma().getId() : null,
+                    "Estado del caso: " + estadoAnterior + " -> " + estadoNuevo);
+        }
+        // Fase 2A-2: el cambio de estado se notifica a los responsables
+        // del caso (misma condición que la auditoría: solo cambio real).
+        // Best-effort y DESPUÉS de la auditoría: la notificación nunca
+        // revierte una actualización ya guardada y auditada.
+        if (estadoNuevo != null) {
+            String tituloCaso = casoActualizado.getTitulo() != null
+                    ? casoActualizado.getTitulo() : "sin título";
+            notificarCambioEstado(casoActualizado,
+                    "El caso «" + tituloCaso + "» cambió de estado",
+                    "El caso «" + tituloCaso + "» pasó de «" + estadoAnterior + "» a «" + estadoNuevo + "».");
+        }
         return casoMapper.toResponse(casoActualizado);
     }
 
@@ -543,6 +598,17 @@ public class CasoServiceImpl implements CasoService {
         // mismo patrón que actualizar().
         registrarCambioEnHistorial(caso, contextoSeguridad.idPersonaAutenticada(),
                 "Desactivación del caso.");
+        // Fusión Fase 1A (A3): la desactivación es un cambio de estado y
+        // queda en auditoria_seguridad (fail-closed, misma transacción).
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_CASO_DESACTIVADO,
+                "CASO", caso.getId(),
+                caso.getFirma() != null ? caso.getFirma().getId() : null,
+                "Caso desactivado: " + caso.getTitulo());
+        // Fase 2A-2: la desactivación se notifica a los responsables del
+        // caso (best-effort, después de la auditoría).
+        notificarCambioEstado(caso,
+                "El caso «" + caso.getTitulo() + "» fue desactivado",
+                "El caso «" + caso.getTitulo() + "» fue desactivado.");
         // S4: la desactivación es solo el flag 'activo'. No hay borrado físico
         // de casos en ningún servicio (casoRepository.delete no se usa): el
         // cascade ALL de Caso.subCasos nunca se dispara desde esta capa, y el
@@ -569,6 +635,434 @@ public class CasoServiceImpl implements CasoService {
         // Solo se reactiva el caso: nada más (ni subcasos ni vínculos).
         registrarCambioEnHistorial(caso, contextoSeguridad.idPersonaAutenticada(),
                 "Reactivación del caso.");
+        // Fusión Fase 1A (A3): la reactivación es un cambio de estado y
+        // queda en auditoria_seguridad (fail-closed, misma transacción).
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_CASO_REACTIVADO,
+                "CASO", caso.getId(),
+                caso.getFirma() != null ? caso.getFirma().getId() : null,
+                "Caso reactivado: " + caso.getTitulo());
+        // Fase 2A-2: la reactivación se notifica a los responsables del
+        // caso (best-effort, después de la auditoría).
+        notificarCambioEstado(caso,
+                "El caso «" + caso.getTitulo() + "» fue reactivado",
+                "El caso «" + caso.getTitulo() + "» fue reactivado.");
+    }
+
+    // =========================================================================
+    // Fase 2B-1: asignación por distrito judicial + alerta en app.
+    // =========================================================================
+
+    /**
+     * Asigna un abogado al caso por distrito judicial y disponibilidad.
+     *
+     * <h2>Regla exacta de disponibilidad</h2>
+     * <p>Un abogado es candidato si cumple TODO esto:</p>
+     * <ul>
+     *   <li>Pertenece a la misma firma que el caso (el filtro va en la
+     *       consulta; un abogado de otra firma nunca es candidato).</li>
+     *   <li>Está activo: {@code abogados.activo = true} Y
+     *       {@code personas.activo = true} (mismo criterio A5 de los
+     *       listados de abogados).</li>
+     *   <li>Tiene distrito de cobertura compatible con el distrito del
+     *       caso: igualdad tras normalizar ambos (sin espacios extremos,
+     *       sin distinción de mayúsculas/minúsculas; la comparación la
+     *       hace la consulta JPQL). Sin tabla catálogo (decisión V9).</li>
+     * </ul>
+     * <p>De los candidatos se excluyen los que ya tienen un vínculo con el
+     * caso: AUTORIZADO (ya trabajan el caso), RECHAZADO (fue una decisión
+     * deliberada; la asignación no lo revive) y PENDIENTE de tipo
+     * 'Principal' (autorizarlo crearía un segundo Principal y lo
+     * bloquearía el trigger V4). Un candidato con un vínculo PENDIENTE no
+     * Principal SÍ es elegible: la asignación lo autoriza en su sitio.</p>
+     * <p>Desempate: menor carga — número de casos abiertos (activos) con
+     * vínculo AUTORIZADO — y, a igualdad de carga, menor id de abogado
+     * (determinista). No hay concepto de "disponibilidad" con horarios o
+     * capacidad máxima en el modelo: activo + distrito + menor carga es la
+     * aproximación documentada.</p>
+     *
+     * <h2>Vínculo creado</h2>
+     * <p>Tipo 'Co-Abogado' (sembrado por V9), estado AUTORIZADO —nunca
+     * 'Principal' (trigger V4 + guarda A8) ni PENDIENTE: quien asigna
+     * (admin o Principal) ya es quien puede autorizar (C7), igual que el
+     * Principal que crea {@link #guardar} al radicar. Si el elegido ya
+     * tenía un vínculo PENDIENTE no Principal, se autoriza en su sitio
+     * (no se crea uno nuevo: la UNIQUE persona/cliente/caso lo
+     * impediría). La auto-autorización no se da: el solicitante Principal
+     * ya tiene vínculo AUTORIZADO en el caso y queda excluido de los
+     * candidatos. El cliente del vínculo es el del caso (vínculo
+     * Principal AUTORIZADO; si no lo hay, el del primer vínculo).</p>
+     *
+     * <h2>Respuestas</h2>
+     * <ul>
+     *   <li>Sin disponibilidad: 200 con {@code asignado=false} (no es un
+     *       error del cliente) + auditoría
+     *       {@code ASIGNACION_DISTRITO_SIN_DISPONIBILIDAD} (fail-closed)
+     *       + alerta en app a los administradores activos de la firma y
+     *       al solicitante.</li>
+     *   <li>Con asignación: 200 con {@code asignado=true} + auditoría
+     *       {@code ASIGNACION_DISTRITO} (fail-closed, misma transacción
+     *       que el vínculo) + notificación en app al abogado asignado.</li>
+     *   <li>400: caso inactivo, en estado terminal o sin distrito
+     *       judicial; cliente del caso inactivo. 404 neutro: caso
+     *       inexistente o de otra firma (verificarAccesoACaso). 403:
+     *       ni admin ni Principal autorizado. 409: caso sin cliente
+     *       asociado, o carrera que viola la UNIQUE del vínculo.</li>
+     * </ul>
+     * <p>Las notificaciones son best-effort y se llaman DESPUÉS de guardar
+     * el vínculo y auditar, a través del {@code NotificacionService}
+     * inyectado por Spring (nunca por auto-invocación), igual que
+     * {@link #notificarCambioEstado}: un fallo de notificación se registra
+     * en log y no revierte la asignación.</p>
+     */
+    @Override
+    @Transactional
+    public AsignacionDistritoResponseDTO asignarPorDistrito(Integer idCaso) {
+        Validaciones.requerirId(idCaso, "idCaso");
+        // M25: verificarAccesoACaso ya rechaza el caso raíz y responde 404
+        // neutro si el caso no existe o es de otra firma.
+        contextoSeguridad.verificarAccesoACaso(idCaso);
+        // N7: asignar solo lo hace un admin o el Principal autorizado del
+        // caso (misma guarda que desactivar y que llevar a estado terminal).
+        contextoSeguridad.exigirAdminOPrincipalAutorizado(idCaso);
+
+        Caso caso = casoRepository.findById(idCaso)
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        // M9: un caso inactivo no se modifica; un caso en estado terminal
+        // ya no necesita abogado nuevo.
+        if (!Boolean.TRUE.equals(caso.getActivo())) {
+            throw new IllegalArgumentException("No se puede asignar abogado a un caso inactivo.");
+        }
+        if (esTerminal(caso.getEstado())) {
+            throw new IllegalArgumentException("No se puede asignar abogado a un caso en estado terminal.");
+        }
+        String distrito = Validaciones.normalizarTextoOpcional(caso.getDistritoJudicial());
+        if (distrito == null) {
+            throw new IllegalArgumentException(
+                    "El caso no tiene distrito judicial asignado; asígnelo primero para asignar por distrito.");
+        }
+        Integer idFirma = caso.getFirma() != null ? caso.getFirma().getId() : null;
+        if (idFirma == null) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+
+        // Cliente del caso (M18: un solo cliente por caso): el del vínculo
+        // 'Principal' AUTORIZADO; si no lo hay (datos viejos), el del
+        // primer vínculo del caso. Sin ningún vínculo no hay cliente con
+        // el que crear el vínculo de asignación (409: estado inconsistente,
+        // no falta del llamador).
+        List<Vinculo_Caso> vinculosDelCaso = vinculoCasoRepository
+                .findVinculosDelCaso(idCaso, VinculoCaso_Repository.VINCULO_PRINCIPAL);
+        Cliente cliente = vinculosDelCaso.stream()
+                .filter(vc -> vc.getEstado() == EstadoVinculo.AUTORIZADO
+                        && esVinculoPrincipal(vc))
+                .map(Vinculo_Caso::getCliente)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElseGet(() -> vinculosDelCaso.stream()
+                        .map(Vinculo_Caso::getCliente)
+                        .filter(Objects::nonNull)
+                        .findFirst()
+                        .orElse(null));
+        if (cliente == null) {
+            throw new IllegalStateException("El caso no tiene cliente asociado; no se puede asignar abogado.");
+        }
+        if (!Boolean.TRUE.equals(cliente.getActivo())) {
+            throw new IllegalArgumentException("El cliente del caso no está activo.");
+        }
+
+        // Vínculo que cada persona ya tiene con este caso (si lo tiene),
+        // por id de persona. Un caso rara vez tiene muchos vínculos, así
+        // que el mapa en memoria es más barato que una consulta por candidato.
+        // Fase 2B-FIX (N1): con datos viejos multi-cliente (M18) una persona
+        // puede tener VARIOS vínculos con el mismo caso; el merge NO se queda
+        // con el primero que venga (el orden de findVinculosDelCaso solo
+        // garantiza 'Principal' primero), sino con el más decisivo:
+        // AUTORIZADO > RECHAZADO > PENDIENTE. Sin esto, un PENDIENTE que
+        // llegara primero autorizaría en su sitio a alguien que YA trabaja
+        // el caso (AUTORIZADO), o reviviría a alguien rechazado a propósito.
+        Map<Integer, Vinculo_Caso> vinculoPorPersona = vinculosDelCaso.stream()
+                .filter(vc -> vc.getPersonaFirma() != null && vc.getPersonaFirma().getId() != null)
+                .collect(Collectors.toMap(
+                        vc -> vc.getPersonaFirma().getId(),
+                        vc -> vc,
+                        CasoServiceImpl::vinculoPrevalente));
+
+        // Candidatos (firma + activos + distrito compatible, ordenados por
+        // id) y elección por menor carga, con desempate por menor id.
+        List<Abogado> candidatos = abogadoRepository.findActivosPorFirmaYDistrito(idFirma, distrito);
+        int examinados = candidatos.size();
+        int yaVinculados = 0;
+        Abogado elegido = null;
+        Vinculo_Caso vinculoPendienteElegido = null;
+        long cargaElegido = 0;
+        for (Abogado candidato : candidatos) {
+            Persona persona = candidato.getPersona();
+            if (persona == null || persona.getId() == null || candidato.getId() == null) {
+                continue;
+            }
+            Vinculo_Caso previo = vinculoPorPersona.get(persona.getId());
+            if (previo != null) {
+                yaVinculados++;
+                // Ya vinculado y autorizado: ya trabaja el caso, no es una
+                // asignación nueva. Rechazado: fue una decisión deliberada;
+                // la asignación no lo revive. Principal pendiente:
+                // autorizarlo crearía un segundo Principal (trigger V4).
+                // Fase 2B-FIX (N2): un PENDIENTE de tipo 'SIN VÍNCULO'
+                // heredado tampoco se autoriza en su sitio: la guarda M29
+                // prohíbe asignar ese tipo (solo cubría la creación) y
+                // autorizarlo dejaría un AUTORIZADO sin tipo de trabajo real.
+                if (previo.getEstado() == EstadoVinculo.AUTORIZADO
+                        || previo.getEstado() == EstadoVinculo.RECHAZADO
+                        || esVinculoPrincipal(previo)
+                        || esSinVinculo(previo)) {
+                    continue;
+                }
+                // PENDIENTE no Principal: elegible; la asignación lo
+                // autoriza en su sitio (no se crea un vínculo nuevo).
+            }
+            long carga = vinculoCasoRepository.contarCasosAbiertosAutorizados(persona.getId());
+            if (elegido == null || carga < cargaElegido
+                    || (carga == cargaElegido && candidato.getId() < elegido.getId())) {
+                elegido = candidato;
+                vinculoPendienteElegido = previo;
+                cargaElegido = carga;
+            }
+        }
+
+        if (elegido == null) {
+            auditoriaService.registrar(
+                    AuditoriaSeguridadService.ACCION_ASIGNACION_DISTRITO_SIN_DISPONIBILIDAD,
+                    "CASO", caso.getId(), idFirma,
+                    "Asignación por distrito sin disponibilidad: caso " + caso.getId()
+                            + " (distrito " + distrito + "); candidatos examinados: "
+                            + examinados + ", ya vinculados al caso: " + yaVinculados
+                            + ". Alerta en app (ASIGNACION_DISTRITO) para los administradores"
+                            + " de la firma y el solicitante.");
+            // Best-effort y DESPUÉS del intento (que ya quedó auditado):
+            // la alerta nunca revierte el intento ni crea una notificación
+            // de una asignación que no ocurrió.
+            notificarSinDisponibilidad(caso, distrito);
+            return new AsignacionDistritoResponseDTO(
+                    caso.getId(), distrito, false, null, null, null, 0, false,
+                    "No hay abogado disponible en el distrito judicial " + distrito
+                            + " para este caso. Se notificó a los administradores de la firma.");
+        }
+
+        Vinculo_Caso vinculo;
+        boolean yaVinculado;
+        if (vinculoPendienteElegido != null) {
+            // Actualiza: autoriza en su sitio el vínculo PENDIENTE que el
+            // abogado ya tenía con el caso (mismo cliente; nunca Principal,
+            // filtrado arriba). No se crea un vínculo nuevo: la UNIQUE
+            // (persona, cliente, caso) lo impediría.
+            vinculoPendienteElegido.setEstado(EstadoVinculo.AUTORIZADO);
+            vinculo = vinculoCasoRepository.save(vinculoPendienteElegido);
+            yaVinculado = true;
+        } else {
+            // Crea: vínculo 'Co-Abogado' AUTORIZADO (ver javadoc del método
+            // para por qué AUTORIZADO y por qué 'Co-Abogado'; V9 siembra el
+            // tipo, así que su ausencia es 404 de catálogo, como en
+            // crearVinculo con 'Principal').
+            Vinculo tipoCoAbogado = vinculoRepository.findByNombre("Co-Abogado")
+                    .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+            Vinculo_Caso nuevo = new Vinculo_Caso();
+            nuevo.setCaso(caso);
+            nuevo.setPersonaFirma(elegido.getPersona());
+            nuevo.setCliente(cliente);
+            nuevo.setVinculo(tipoCoAbogado);
+            nuevo.setEstado(EstadoVinculo.AUTORIZADO);
+            try {
+                vinculo = vinculoCasoRepository.save(nuevo);
+            } catch (DataIntegrityViolationException ex) {
+                // Carrera entre dos asignaciones simultáneas al mismo
+                // abogado (M3): la UNIQUE (persona, cliente, caso) la
+                // detecta; se traduce a 409 con mensaje claro.
+                throw new IllegalStateException(
+                        "Ya existe un vínculo entre esta persona, el cliente y el caso.", ex);
+            }
+            yaVinculado = false;
+        }
+
+        auditoriaService.registrar(
+                AuditoriaSeguridadService.ACCION_ASIGNACION_DISTRITO,
+                "CASO", caso.getId(), idFirma,
+                "Asignación por distrito: caso " + caso.getId()
+                        + " (distrito " + distrito + ") -> abogado " + elegido.getId()
+                        + " (persona " + elegido.getPersona().getId() + "), carga "
+                        + cargaElegido + " casos abiertos; vínculo " + vinculo.getId()
+                        + (yaVinculado ? " autorizado (ya existía pendiente)." : " creado."));
+        // Best-effort y DESPUÉS de guardar el vínculo y auditar.
+        notificarAsignacionExitosa(caso, elegido);
+        String nombreAbogado = elegido.getPersona().getNombre() + " " + elegido.getPersona().getApellido();
+        return new AsignacionDistritoResponseDTO(
+                caso.getId(), distrito, true, elegido.getId(),
+                elegido.getPersona().getId(), nombreAbogado, cargaElegido, yaVinculado,
+                "Caso asignado a " + nombreAbogado + " (distrito " + distrito + ").");
+    }
+
+    /**
+     * Alerta en app por falta de disponibilidad (Fase 2B-1). Destinatarios:
+     * los administradores ACTIVOS de la firma (misma definición que
+     * GET /api/firmas/{id}/administradores: rol ADMINISTRADOR; el súper
+     * admin es global y no recibe alertas operativas de una firma) más el
+     * solicitante si está activo y no es ya uno de ellos. Se filtra en
+     * Java ANTES de llamar a notificar: {@code NotificacionService.notificar}
+     * NO filtra inactivos. Sin destinatarios no se crea nada (se registra
+     * en log: la firma no tiene a quién avisar). Best-effort por
+     * destinatario: un fallo no revierte el intento (que ya quedó
+     * auditado) ni impide avisar al resto. Tipo
+     * {@code ASIGNACION_DISTRITO} (reservado en V8).
+     */
+    private void notificarSinDisponibilidad(Caso caso, String distrito) {
+        Integer idFirma = caso.getFirma() != null ? caso.getFirma().getId() : null;
+        if (idFirma == null) {
+            log.warn("Sin disponibilidad en el caso {}: sin firma, no hay administradores a los que avisar",
+                    caso.getId());
+            return;
+        }
+        Set<Integer> destinatarios = new LinkedHashSet<>();
+        // Fase 2B-FIX (N4): la consulta trae como mucho 100 filas por
+        // página (Paginacion.TAMANO_POR_DEFECTO); una firma con más de 100
+        // admins dejaba a algunos sin alerta. Se pagina hasta una página
+        // corta: cada página llena puede esconder otra detrás.
+        int paginaAdmins = 0;
+        List<Persona> administradoresPagina;
+        do {
+            administradoresPagina = personaRepository.findAdministradoresPorFirma(idFirma,
+                    Paginacion.crear(paginaAdmins++, Paginacion.TAMANO_POR_DEFECTO));
+            administradoresPagina.stream()
+                    .filter(p -> Boolean.TRUE.equals(p.getActivo()))
+                    .filter(p -> !contextoSeguridad.esPersonaSistema(p))
+                    .map(Persona::getId)
+                    .filter(Objects::nonNull)
+                    .forEach(destinatarios::add);
+        } while (administradoresPagina.size() == Paginacion.TAMANO_POR_DEFECTO);
+        // El solicitante también recibe la alerta (aunque ya vea el 200):
+        // la notificación es el registro duradero del intento fallido en
+        // su bandeja, y un Principal no-admin no puede resolver la falta
+        // de personal pero sí debe saber que el caso quedó sin asignar.
+        try {
+            Integer solicitante = contextoSeguridad.idPersonaAutenticada();
+            personaRepository.findById(solicitante)
+                    .filter(p -> Boolean.TRUE.equals(p.getActivo()))
+                    .filter(p -> !contextoSeguridad.esPersonaSistema(p))
+                    .map(Persona::getId)
+                    .ifPresent(destinatarios::add);
+        } catch (RuntimeException e) {
+            log.warn("Sin disponibilidad en el caso {}: no se pudo resolver al solicitante: {}",
+                    caso.getId(), e.getMessage());
+        }
+        if (destinatarios.isEmpty()) {
+            log.warn("Sin disponibilidad en el caso {} (distrito {}): la firma {} no tiene administradores activos a los que avisar",
+                    caso.getId(), distrito, idFirma);
+            return;
+        }
+        String tituloCaso = caso.getTitulo() != null ? caso.getTitulo() : "sin título";
+        String titulo = recortar("Sin abogado disponible para el caso «" + tituloCaso + "»",
+                NotificacionService.TITULO_MAXIMO);
+        String mensaje = recortar("No hay abogado disponible en el distrito judicial " + distrito
+                        + " para el caso «" + tituloCaso + "» (radicado " + caso.getRadicadoInterno()
+                        + "). Revisa los distritos y la disponibilidad de la firma.",
+                NotificacionService.MENSAJE_MAXIMO);
+        for (Integer destinatario : destinatarios) {
+            try {
+                notificacionService.notificar(destinatario,
+                        NotificacionService.TIPO_ASIGNACION_DISTRITO, titulo, mensaje, caso.getId());
+            } catch (RuntimeException e) {
+                log.warn("No se pudo notificar la falta de disponibilidad del caso {} a la persona {}: {}",
+                        caso.getId(), destinatario, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Notifica al abogado asignado (Fase 2B-1). Solo a él: el solicitante
+     * ya ve el resultado en la respuesta 200 y los administradores de la
+     * firma ya ven el caso en sus listados. Best-effort: un fallo no
+     * revierte la asignación (que ya quedó guardada y auditada). Tipo
+     * {@code ASIGNACION_DISTRITO} (reservado en V8).
+     */
+    private void notificarAsignacionExitosa(Caso caso, Abogado abogado) {
+        Persona persona = abogado.getPersona();
+        if (persona == null || persona.getId() == null
+                || !Boolean.TRUE.equals(persona.getActivo())) {
+            log.warn("Asignación por distrito del caso {}: el abogado {} no tiene persona activa a la que notificar",
+                    caso.getId(), abogado.getId());
+            return;
+        }
+        String tituloCaso = caso.getTitulo() != null ? caso.getTitulo() : "sin título";
+        String titulo = recortar("Te asignaron el caso «" + tituloCaso + "»",
+                NotificacionService.TITULO_MAXIMO);
+        String mensaje = recortar("Se te asignó el caso «" + tituloCaso + "» (radicado "
+                        + caso.getRadicadoInterno() + ") por distrito judicial "
+                        + caso.getDistritoJudicial() + ".",
+                NotificacionService.MENSAJE_MAXIMO);
+        try {
+            notificacionService.notificar(persona.getId(),
+                    NotificacionService.TIPO_ASIGNACION_DISTRITO, titulo, mensaje, caso.getId());
+        } catch (RuntimeException e) {
+            log.warn("No se pudo notificar la asignación por distrito del caso {} al abogado {}: {}",
+                    caso.getId(), abogado.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * Recorta un texto a un máximo de caracteres para no superar los
+     * límites de NotificacionService (título 200, mensaje 2000): sin el
+     * recorte, un título de caso largo (hasta 255) haría que notificar
+     * rechazara la notificación con 400 y el aviso se perdiera en silencio
+     * (el fallo solo quedaría en log, por ser best-effort).
+     */
+    private static String recortar(String texto, int maximo) {
+        if (texto == null || texto.length() <= maximo) {
+            return texto;
+        }
+        return texto.substring(0, Math.max(0, maximo - 3)) + "...";
+    }
+
+    /** Verdadero si el vínculo es de tipo 'Principal' (por nombre, como el resto del proyecto). */
+    private static boolean esVinculoPrincipal(Vinculo_Caso vc) {
+        return vc.getVinculo() != null && vc.getVinculo().getNombre() != null
+                && VinculoCaso_Repository.VINCULO_PRINCIPAL.equalsIgnoreCase(vc.getVinculo().getNombre());
+    }
+
+    /**
+     * Nombre del tipo de vínculo placeholder (V1): no es un tipo de trabajo
+     * real y la guarda M29 prohíbe asignarlo a un caso. Mismo criterio que
+     * {@code VinculoCasoServiceImpl.NOMBRE_SIN_VINCULO}; duplicado aquí a
+     * propósito para no crear dependencia entre servicios (mismo patrón que
+     * {@link ContextoSeguridad#exigirAdminOPrincipalAutorizado(Integer)}).
+     */
+    private static final String NOMBRE_SIN_VINCULO = "SIN VÍNCULO";
+
+    /** Verdadero si el vínculo es de tipo 'SIN VÍNCULO' (por nombre, null-safe). */
+    private static boolean esSinVinculo(Vinculo_Caso vc) {
+        return vc.getVinculo() != null && vc.getVinculo().getNombre() != null
+                && NOMBRE_SIN_VINCULO.equalsIgnoreCase(vc.getVinculo().getNombre().trim());
+    }
+
+    /**
+     * Merge de {@code vinculoPorPersona} (Fase 2B-FIX, N1): entre dos
+     * vínculos de la misma persona con el mismo caso se queda con el más
+     * decisivo — AUTORIZADO (0) > RECHAZADO (1) > resto (2, PENDIENTE) —;
+     * a igualdad de precedencia, con el primero. Sin esto, el orden
+     * arbitrario de la consulta decidía cuál se veía en el bucle de
+     * candidatos y un PENDIENTE podía autorizarse aunque la persona ya
+     * tuviera un AUTORIZADO (o un RECHAZADO) en el caso.
+     */
+    private static Vinculo_Caso vinculoPrevalente(Vinculo_Caso primero, Vinculo_Caso segundo) {
+        return precedenciaVinculo(primero) <= precedenciaVinculo(segundo) ? primero : segundo;
+    }
+
+    /** Precedencia de un vínculo para el merge: menor número = más decisivo. */
+    private static int precedenciaVinculo(Vinculo_Caso vc) {
+        if (vc.getEstado() == EstadoVinculo.AUTORIZADO) {
+            return 0;
+        }
+        if (vc.getEstado() == EstadoVinculo.RECHAZADO) {
+            return 1;
+        }
+        return 2;
     }
 
     /**
@@ -601,6 +1095,23 @@ public class CasoServiceImpl implements CasoService {
         vinculoCaso.setEstado(EstadoVinculo.AUTORIZADO);
 
         vinculoCasoRepository.save(vinculoCaso);
+    }
+
+    /**
+     * Fase 2A-2: notifica un cambio de estado a los responsables del caso
+     * (vínculos AUTORIZADO, sin el actor, sin inactivos; ver
+     * NotificacionService.notificarResponsablesDelCaso). Best-effort: un
+     * fallo de notificación se registra en log y NO revierte el cambio,
+     * que ya está guardado y auditado cuando se llama aquí.
+     */
+    private void notificarCambioEstado(Caso caso, String titulo, String mensaje) {
+        try {
+            notificacionService.notificarResponsablesDelCaso(caso.getId(),
+                    NotificacionService.TIPO_CAMBIO_ESTADO_CASO, titulo, mensaje);
+        } catch (RuntimeException e) {
+            log.warn("No se pudo notificar el cambio de estado del caso {}: {}",
+                    caso.getId(), e.getMessage());
+        }
     }
 
     private void registrarCambioEnHistorial(Caso caso, Integer idPersona, String descripcion) {

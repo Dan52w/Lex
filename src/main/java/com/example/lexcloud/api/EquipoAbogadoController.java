@@ -6,6 +6,7 @@ import com.example.lexcloud.service.EquipoAbogadoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,6 +22,13 @@ public class EquipoAbogadoController {
     }
 
     // 1. Crear una nueva asignación (Abogado <-> Persona con un Tipo de Relación)
+    // Fusión Fase 1A (B3): el alta de miembros es SOLO admin (plan P0-B3).
+    // ESTE es el hueco que cierra el @PreAuthorize: el servicio solo exige
+    // acceso al abogado (`verificarAccesoAAbogado`), así que hasta ahora
+    // cualquier abogado con acceso podía crear asignaciones. A partir de
+    // aquí un no-admin recibe 403 aunque tenga acceso al abogado; el
+    // servicio sigue verificando el alcance por firma.
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @PostMapping
     public ResponseEntity<EquipoAbogadoResponseDTO> crear(@Valid @RequestBody EquipoAbogadoRequestDTO request) {
         return new ResponseEntity<>(equipoAbogadoService.crearAsignacion(request), HttpStatus.CREATED);
@@ -81,6 +89,9 @@ public class EquipoAbogadoController {
     }
 
     // 9. Desactivar (soft) una asignación específica por par Abogado/Persona
+    // Fusión Fase 1A (B3): igual que crear — solo admin; el servicio no
+    // tiene guarda de admin y el @PreAuthorize es el que cierra el hueco.
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @PatchMapping("/desactivar")
     public ResponseEntity<Void> desactivar(@RequestParam Integer idAbogado, @RequestParam Integer idPersona) {
         equipoAbogadoService.desactivarAsignacion(idAbogado, idPersona);
@@ -88,6 +99,8 @@ public class EquipoAbogadoController {
     }
 
     // 10. Eliminar físicamente el registro de asignación
+    // Fusión Fase 1A (B3): igual que crear — solo admin.
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         equipoAbogadoService.eliminarAsignacion(id);

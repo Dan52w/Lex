@@ -6,6 +6,14 @@ uploads/
 !**/src/main/**/build/
 !**/src/test/**/build/
 
+# Fase 3 — la config real con secretos NUNCA se sube (ver S1).
+# OJO: `application.properties` YA está trackeado en Git: añadirlo aquí
+# NO lo des-trackea. Seguirá versionado hasta que S1 ejecute
+# `git rm --cached` + purga del historial (orden aparte, NO hacer ahora).
+src/main/resources/application.properties
+.env
+*.bak
+
 ### STS ###
 .apt_generated
 .classpath

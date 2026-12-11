@@ -4,18 +4,25 @@ import com.example.lexcloud.dto.request.LoginRequestDTO;
 import com.example.lexcloud.dto.request.RegisterRequestDTO;
 import com.example.lexcloud.dto.response.AuthResponseDTO;
 import com.example.lexcloud.dto.response.MeResponseDTO;
+import com.example.lexcloud.exception.DemasiadosIntentosException;
+import com.example.lexcloud.security.BloqueoCuentaLoginService;
 import com.example.lexcloud.security.jwt.JwtUtil;
 import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.security.service.TokenRevocadoService;
 import com.example.lexcloud.security.service.UserDetailsImpl;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -24,31 +31,63 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/auth")
 public class AuthController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
+
     private final AuthenticationManager authenticationManager;
     private final JwtUtil jwtUtil;
     private final AuthService authService;
     private final ContextoSeguridad contextoSeguridad;
     private final TokenRevocadoService tokenRevocadoService;
+    private final BloqueoCuentaLoginService bloqueoCuentaService;
+    private final AuditoriaSeguridadService auditoriaService;
 
     public AuthController(AuthenticationManager authenticationManager,
                           JwtUtil jwtUtil,
                           AuthService authService,
                           ContextoSeguridad contextoSeguridad,
-                          TokenRevocadoService tokenRevocadoService) {
+                          TokenRevocadoService tokenRevocadoService,
+                          BloqueoCuentaLoginService bloqueoCuentaService,
+                          AuditoriaSeguridadService auditoriaService) {
         this.authenticationManager = authenticationManager;
         this.jwtUtil = jwtUtil;
         this.authService = authService;
         this.contextoSeguridad = contextoSeguridad;
         this.tokenRevocadoService = tokenRevocadoService;
+        this.bloqueoCuentaService = bloqueoCuentaService;
+        this.auditoriaService = auditoriaService;
     }
 
     @PostMapping("/login")
     public ResponseEntity<AuthResponseDTO> login(
             @Valid @RequestBody LoginRequestDTO loginRequest) {
 
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        loginRequest.correo(), loginRequest.password()));
+        // Fusión Fase 1A (B7): bloqueo por CUENTA, independiente del filtro
+        // por IP (10/min). 5 fallos en 15 min → el 6º intento responde 429
+        // aunque la clave sea correcta. Se comprueba ANTES de autenticar;
+        // el correo se normaliza igual que en el registro (trim + minúsculas).
+        String correo = BloqueoCuentaLoginService.normalizar(loginRequest.correo());
+        if (correo != null && bloqueoCuentaService.estaBloqueada(correo)) {
+            throw new DemasiadosIntentosException(
+                    "Demasiados intentos fallidos de inicio de sesión. Intenta de nuevo más tarde.",
+                    bloqueoCuentaService.segundosRestantes(correo));
+        }
+
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            loginRequest.correo(), loginRequest.password()));
+        } catch (AuthenticationException e) {
+            // Cualquier fallo de autenticación (clave incorrecta, correo
+            // inexistente o cuenta inactiva: el proveedor no los distingue)
+            // suma al contador de la cuenta y queda auditado. La excepción
+            // se re-lanza tal cual: el 401 genérico no cambia.
+            if (correo != null) {
+                bloqueoCuentaService.registrarFallo(correo);
+            }
+            registrarLoginFallido(correo);
+            throw e;
+        }
 
         SecurityContextHolder.getContext().setAuthentication(authentication);
 
@@ -62,6 +101,21 @@ public class AuthController {
 
         UserDetailsImpl userDetails = (UserDetailsImpl) authentication.getPrincipal();
 
+        // Éxito: la racha de fallos se rompe.
+        if (correo != null) {
+            bloqueoCuentaService.limpiar(correo);
+        }
+
+        // Fusión Fase 1A (A3): el login exitoso queda auditado ANTES de
+        // entregar el token (fail-closed: si la auditoría falla, no hay
+        // sesión). El actor lo resuelve el servicio desde la sesión que
+        // se acaba de fijar; la firma es la del usuario (null para el
+        // súper admin, que es global).
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_LOGIN_EXITOSO,
+                "LOGIN", userDetails.getId(),
+                contextoSeguridad.idFirmaAutenticada().orElse(null),
+                "Inicio de sesión: " + userDetails.getUsername());
+
         return ResponseEntity.ok(new AuthResponseDTO(
                 jwt,
                 userDetails.getId(),
@@ -71,6 +125,25 @@ public class AuthController {
                 userDetails.getNombreRol(),
                 true
         ));
+    }
+
+    /**
+     * Auditoría best-effort del login fallido: no hay operación que
+     * revertir y propagar el fallo convertiría el 401 en un 500. El
+     * actor queda NULL (no hay sesión) y el detalle lleva solo el correo
+     * intentado, nunca la contraseña. Ver la decisión documentada en
+     * {@link AuditoriaSeguridadService}.
+     */
+    private void registrarLoginFallido(String correoNormalizado) {
+        try {
+            auditoriaService.registrar(AuditoriaSeguridadService.ACCION_LOGIN_FALLIDO,
+                    "LOGIN", null, null,
+                    correoNormalizado == null
+                            ? "Intento fallido de inicio de sesión"
+                            : "Intento fallido de inicio de sesión: " + correoNormalizado);
+        } catch (Exception e) {
+            log.warn("No se pudo auditar el login fallido: {}", e.getMessage());
+        }
     }
 
     @PostMapping("/register")
@@ -95,18 +168,31 @@ public class AuthController {
         // autenticar y la cadena responde 401 — así que el segundo
         // logout con el mismo token da 401, no 200.
         String jwt = parseBearerToken(request);
+        Integer idPersona = null;
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof UserDetailsImpl principal) {
+            idPersona = principal.getId();
+        }
         if (jwt != null && jwtUtil.validateJwtToken(jwt)) {
             String jti = jwtUtil.getJtiFromJwtToken(jwt);
             if (jti != null) {
-                Integer idPersona = null;
-                Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-                if (auth != null && auth.getPrincipal() instanceof UserDetailsImpl principal) {
-                    idPersona = principal.getId();
-                }
                 tokenRevocadoService.revocar(jti, jwtUtil.getExpirationFromJwtToken(jwt), idPersona);
             }
             // Token legacy sin `jti`: no revocable; expira solo (máximo
             // 24 h). TokenRevocadoService lo registra en el log.
+        }
+        // Fusión Fase 1A (A3): el cierre de sesión queda auditado.
+        // Best-effort: la revocación ya ocurrió y el 200 dice la verdad
+        // (la sesión está cerrada); un fallo de auditoría no debe
+        // convertirlo en un 500 que mienta sobre lo sucedido. El actor es
+        // el usuario autenticado de la petición.
+        try {
+            auditoriaService.registrar(AuditoriaSeguridadService.ACCION_LOGOUT,
+                    "LOGIN", idPersona,
+                    contextoSeguridad.idFirmaAutenticada().orElse(null),
+                    "Cierre de sesión");
+        } catch (Exception e) {
+            log.warn("No se pudo auditar el cierre de sesión: {}", e.getMessage());
         }
         return ResponseEntity.ok("Sesión cerrada correctamente");
     }
@@ -123,6 +209,10 @@ public class AuthController {
         return null;
     }
 
+    // Fusión Fase 1A (B7): SOLO admin (el servicio además lo exige: doble
+    // capa, mismo criterio). Sin autenticación la cadena responde 401
+    // antes de llegar aquí; un no-admin recibe 403 sin oráculo.
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @GetMapping("/existe-correo/{correo}")
     public ResponseEntity<Boolean> existeCorreo(@PathVariable String correo) {
         return ResponseEntity.ok(authService.existeCorreo(correo.trim()));

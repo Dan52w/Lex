@@ -128,6 +128,22 @@ public interface Caso_Repository extends JpaRepository<Caso, Integer> {
     String Q_POR_CASO_PADRE_PAG = Q_POR_CASO_PADRE + " ORDER BY c.id";
 
     // =========================================================================
+    // Fase 2B-2: casos de una FICHA DE CLIENTE (portal). El alcance lo
+    // decide la ficha (vc.cliente.id), no la persona como personaFirma:
+    // un CLIENTE no tiene vínculos como personal de firma. Solo casos
+    // activos con vínculo AUTORIZADO; el caso raíz (id 1) nunca tiene
+    // vínculo de cliente, así que no aparece. H7: ORDER BY c.id.
+    // =========================================================================
+
+    String Q_CASOS_DEL_CLIENTE =
+            "SELECT DISTINCT c FROM Caso c " +
+            "JOIN c.vinculo_Casos vc " +
+            "WHERE vc.cliente.id = :clienteId " +
+            "AND vc.estado = com.example.lexcloud.entidades.EstadoVinculo.AUTORIZADO " +
+            "AND c.activo = true";
+    String Q_CASOS_DEL_CLIENTE_PAG = Q_CASOS_DEL_CLIENTE + " ORDER BY c.id";
+
+    // =========================================================================
     // M2 (lote 7): variantes por firma de las consultas anteriores. La rama
     // admin de los listados usa estas variantes (mismo criterio por persona
     // y vínculo, más el filtro c.firma.id = :firmaId a nivel BD) en lugar
@@ -315,6 +331,14 @@ public interface Caso_Repository extends JpaRepository<Caso, Integer> {
     @Query(Caso_Repository.Q_CASOS_AUTORIZADOS_POR_PERSONA_PAG)
     List<Caso> findCasosAutorizadosPorPersona(@Param("personaId") Integer personaId, Pageable pageable);
 
+    /**
+     * Fase 2B-2: casos activos con vínculo AUTORIZADO de una ficha de
+     * cliente (portal). Solo variante paginada: el servicio siempre la
+     * llama con Pageable.
+     */
+    @Query(Caso_Repository.Q_CASOS_DEL_CLIENTE_PAG)
+    List<Caso> findCasosDelCliente(@Param("clienteId") Integer clienteId, Pageable pageable);
+
     @Query(Caso_Repository.Q_CASOS_AUTORIZADOS_POR_ABOGADO_Y_CLIENTE_PAG)
     List<Caso> findCasosAutorizadosPorAbogadoYCliente(
             @Param("personaIdFirma") Integer personaIdFirma,
@@ -443,6 +467,19 @@ public interface Caso_Repository extends JpaRepository<Caso, Integer> {
      * save va además dentro de try/catch por la UNIQUE de BD).
      */
     boolean existsByRadicadoJudicial(String radicadoJudicial);
+
+    // =========================================================================
+    // V7 (Fase 2A-1): variantes para la exportación a Excel. Sin requisito
+    // de vínculo autorizado: el alcance lo decide el servicio (súper admin
+    // global, admin por firma, resto por vínculo). Excluyen el caso raíz
+    // (id 1) y los inactivos: la exportación es un reporte de casos vivos.
+    // =========================================================================
+
+    @Query("SELECT c FROM Caso c WHERE c.activo = true AND c.id <> 1 ORDER BY c.id")
+    List<Caso> findActivosExcluyendoRaiz();
+
+    @Query("SELECT c FROM Caso c WHERE c.firma.id = :firmaId AND c.activo = true AND c.id <> 1 ORDER BY c.id")
+    List<Caso> findActivosPorFirma(@Param("firmaId") Integer firmaId);
 
     /**
      * Siguiente valor de la secuencia de radicados internos (V4, C5).

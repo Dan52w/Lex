@@ -49,6 +49,20 @@ public class Caso {
     @Column(name = "radicado_judicial", nullable = false, unique = true, length = 23)
     private String radicadoJudicial;
 
+    /**
+     * Distrito judicial del caso (Fase 2B-1, migración V9). Texto libre
+     * normalizado por el servicio (trim; blanco = NULL), máx. 100
+     * caracteres. Nullable: los casos creados antes de V9 no lo tienen y
+     * un caso sin distrito no se puede asignar por distrito (400) hasta
+     * que se le fije uno. La compatibilidad con el distrito de cobertura
+     * del abogado se compara normalizada (sin espacios extremos, sin
+     * distinción de mayúsculas/minúsculas); no hay tabla catálogo (ver
+     * V9: decisión documentada).
+     */
+    @Size(max = 100)
+    @Column(name = "distrito_judicial", length = 100)
+    private String distritoJudicial;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_estado", nullable = false)
     private Estado estado;
@@ -214,6 +228,14 @@ public class Caso {
 
     public void setRadicadoJudicial(String radicadoJudicial) {
         this.radicadoJudicial = radicadoJudicial;
+    }
+
+    public String getDistritoJudicial() {
+        return distritoJudicial;
+    }
+
+    public void setDistritoJudicial(String distritoJudicial) {
+        this.distritoJudicial = distritoJudicial;
     }
 
     // Igualdad por identidad de BD: dos instancias representan la misma

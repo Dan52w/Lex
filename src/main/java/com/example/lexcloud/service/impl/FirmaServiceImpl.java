@@ -126,6 +126,10 @@ public class FirmaServiceImpl implements FirmaService {
 
     @Override
     public List<FirmaResponseDTO> listarPorNombre(String nombre, int page, int size) {
+        // Fase 2B-FIX (G1): enumerar firmas es personal de firma (esta vía
+        // no tenía ninguna guarda: cualquier autenticado listaba firmas por
+        // nombre). El selector de firma del front usa listarTodas (admin).
+        contextoSeguridad.exigirPersonalDeFirma();
         String termino = nombre == null ? "" : nombre.trim();
         return firmaMapper.toResponseList(
                 firmaRepository.findAllByNombre(termino, Paginacion.crear(page, size)));
@@ -144,6 +148,9 @@ public class FirmaServiceImpl implements FirmaService {
      */
     @Override
     public Optional<FirmaResponseDTO> buscarPorNit(String nit) {
+        // Fase 2B-FIX (G1): el CLIENTE solo existe en el portal; esta vía
+        // es personal de firma aunque solo devuelva la propia firma.
+        contextoSeguridad.exigirPersonalDeFirma();
         Integer firmaPropia = contextoSeguridad.idFirmaAutenticada().orElse(null);
         if (nit == null || firmaPropia == null) {
             return Optional.empty();
@@ -155,6 +162,9 @@ public class FirmaServiceImpl implements FirmaService {
 
     @Override
     public Optional<FirmaResponseDTO> buscarPorId(Integer id) {
+        // Fase 2B-FIX (G1): el CLIENTE solo existe en el portal; esta vía
+        // es personal de firma aunque solo devuelva la propia firma.
+        contextoSeguridad.exigirPersonalDeFirma();
         // S7 + N2: filtro de firma (antes abierto a cualquier autenticado).
         // El súper admin ve cualquier firma; el admin SIN firma (bootstrap,
         // legado) también; el admin CON firma y el no-admin solo la suya;

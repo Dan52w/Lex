@@ -6,6 +6,7 @@ import com.example.lexcloud.service.DiscapacidadService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,6 +21,8 @@ public class DiscapacidadController {
         this.discapacidadService = discapacidadService;
     }
 
+    // Fusión Fase 1A (B3): las escrituras de catálogo son SOLO súper admin (la guarda vive también en AbstractCatalogoService; doble capa, mismo criterio). Las lecturas quedan abiertas.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<DiscapacidadResponseDTO> guardar(@Valid @RequestBody DiscapacidadRequestDTO request) {
         return new ResponseEntity<>(discapacidadService.guardar(request), HttpStatus.CREATED);
@@ -53,12 +56,14 @@ public class DiscapacidadController {
         return ResponseEntity.ok(discapacidadService.listarPorNombre(nombre, page, size));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<DiscapacidadResponseDTO> actualizar(@PathVariable Integer id,
                                                               @Valid @RequestBody DiscapacidadRequestDTO request) {
         return ResponseEntity.ok(discapacidadService.actualizar(id, request));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         discapacidadService.eliminar(id);

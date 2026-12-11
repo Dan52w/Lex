@@ -51,6 +51,19 @@ public class Cliente {
     @JoinColumn(name = "id_tipo_identificacion")
     private Tipo_Identificacion tipoIdentificacion;
 
+    /**
+     * Persona que inicia sesión como este cliente (Fase 2B-2, migración
+     * V10, nullable, UNIQUE: una ficha tiene, como mucho, una persona).
+     * Se mapea como {@code Integer} plano (no {@code @OneToOne}), igual
+     * que {@code Persona.idFirma}: el código trabaja con ids, la FK la
+     * impone la base de datos, y así no se arrastra una asociación
+     * perezosa a cada consulta de clientes. La resolución vive en
+     * {@code ContextoSeguridad.resolverClienteAutenticado}. NULL = ficha
+     * sin login: ese cliente no entra al portal (fail-closed).
+     */
+    @Column(name = "id_persona")
+    private Integer idPersona;
+
     @NotNull
     @Size(max = 100)
     @Column(name = "nombres", length = 100, nullable = false)
@@ -211,6 +224,14 @@ public class Cliente {
 
     public void setTipoIdentificacion(Tipo_Identificacion tipoIdentificacion) {
         this.tipoIdentificacion = tipoIdentificacion;
+    }
+
+    public Integer getIdPersona() {
+        return idPersona;
+    }
+
+    public void setIdPersona(Integer idPersona) {
+        this.idPersona = idPersona;
     }
 
     public String getNombres() {

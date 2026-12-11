@@ -7,6 +7,7 @@ import com.example.lexcloud.service.FirmaService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -22,6 +23,9 @@ public class FirmaController {
     }
 
     // 1. Registrar una nueva firma
+    // Fusión Fase 1A (B3): crear y editar firmas es SOLO súper admin
+    // (la guarda vive también en el servicio; doble capa, mismo criterio).
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<FirmaResponseDTO> guardar(@Valid @RequestBody FirmaRequestDTO request) {
         return new ResponseEntity<>(firmaService.guardar(request), HttpStatus.CREATED);
@@ -29,6 +33,7 @@ public class FirmaController {
 
     // 1b. P0-B2: listado base de firmas (selector de firma del front).
     // Solo admin (la guarda vive en el servicio).
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @GetMapping
     public ResponseEntity<List<FirmaResponseDTO>> listarTodas(
             @RequestParam(defaultValue = "0") int page,
@@ -54,6 +59,7 @@ public class FirmaController {
 
     // 3b. V5: administradores de una firma (solo súper admin, guarda en el
     // servicio). La usa la sección "Súper admin" del front.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @GetMapping("/{id}/administradores")
     public ResponseEntity<List<AdministradorFirmaResponseDTO>> listarAdministradores(
             @PathVariable Integer id,
@@ -71,6 +77,7 @@ public class FirmaController {
     }
 
     // 5. Actualizar datos de la firma
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<FirmaResponseDTO> actualizar(
             @PathVariable Integer id,

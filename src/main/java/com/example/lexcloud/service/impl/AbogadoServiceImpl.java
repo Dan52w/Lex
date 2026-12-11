@@ -72,6 +72,9 @@ public class AbogadoServiceImpl implements AbogadoService {
         // 1. Convertir DTO a Entidad base
         Abogado abogado = abogadoMapper.toEntity(request);
         abogado.setTarjeta_Profesional(tarjeta);
+        // Fase 2B-1: el mapper copia el distrito tal cual; se normaliza
+        // (trim; blanco = NULL) antes del primer insert.
+        abogado.setDistritoJudicial(Validaciones.normalizarTextoOpcional(request.distritoJudicial()));
 
         // 2. Cargar relaciones físicas desde la BD
         Persona persona = personaRepository.findById(request.idPersona())
@@ -258,6 +261,12 @@ public class AbogadoServiceImpl implements AbogadoService {
         oldAbogado.setFirma(nuevaFirma);
         oldAbogado.setTipo_Abogado(nuevoTipo);
         oldAbogado.setTarjeta_Profesional(tarjeta);
+        // Fase 2B-1: el distrito también es actualizable. Null = sin
+        // cambio; cadena en blanco = se guarda NULL (lo limpia).
+        if (request.distritoJudicial() != null) {
+            oldAbogado.setDistritoJudicial(
+                    Validaciones.normalizarTextoOpcional(request.distritoJudicial()));
+        }
 
         // 3. Guardamos y mapeamos a respuesta (A3: mismo catch que en guardar).
         Abogado actualizado;
@@ -339,6 +348,11 @@ public class AbogadoServiceImpl implements AbogadoService {
      * por no poder verificar. V5: el súper admin ve cualquier abogado.
      */
     private boolean perteneceAFirmaAutenticada(Abogado abogado) {
+        // Fase 2B-FIX (G1): la lectura de abogados es personal de firma;
+        // sin esta guarda un CLIENTE veía cualquier abogado de su firma
+        // por GET /api/abogados/{id} o /persona/{idPersona} (esta vía no
+        // pasa por verificarAccesoAAbogado).
+        contextoSeguridad.exigirPersonalDeFirma();
         if (contextoSeguridad.esSuperAdmin()) {
             return true;
         }

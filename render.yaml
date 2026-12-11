@@ -1,0 +1,56 @@
+# LexCloud — Blueprint de Render (Fase 3).
+#
+# Servicio web Docker (plan free) del backend. La base de datos NO se
+# declara aquí: vive fuera de Render (Supabase, pooler) y llega por
+# SPRING_DATASOURCE_URL — esa es la decisión pendiente de Daniel ("dónde
+# vive la BD de demo"). Si algún día se migra a un Postgres gestionado por
+# Render, se añade un bloque `databases:` y la URL se cablea con
+# `fromDatabase` en vez de `sync: false`.
+#
+# NUNCA valores de secretos en este archivo: los marcados `sync: false`
+# se rellenan UNA VEZ en el dashboard de Render al crear el Blueprint.
+# JWT_SECRET lo genera Render solo (`generateValue: true`): rotarlo
+# invalida todos los tokens emitidos (ver S1 antes de tocarlo en prod).
+#
+# Campos verificados contra la documentación de Render (dic-2026):
+# `type: web`, `runtime: docker`, `dockerfilePath`, `dockerContext`,
+# `healthCheckPath`, `plan: free`, `envVars` con `key`/`value`,
+# `sync: false` y `generateValue: true`. `runtime: docker` es el campo
+# moderno; el viejo `env: docker` está deprecado.
+#
+# Referencias:
+# - https://render.com/tutorials/advanced-blueprint-patterns/docker-and-image-runtimes
+# - https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: lexcloud-backend
+    runtime: docker
+    # Virginia (us-east) es la región de Render más cercana a Colombia.
+    region: virginia
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Render lo sondea antes de enrutar tráfico; /health devuelve 200 solo
+    # si la BD responde (ver HealthController). Sin BD, el deploy se marca
+    # no saludable: a propósito, no es un error de Render.
+    healthCheckPath: /health
+    envVars:
+      # Render inyecta PORT solo (por defecto 10000); la plantilla lo lee
+      # con `server.port=${PORT:8080}`. No se declara aquí.
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      # Secreto de firma JWT (HS256). Lo genera Render una vez; guardarlo
+      # fuera del dashboard es parte de S1 (rotación).
+      - key: JWT_SECRET
+        generateValue: true
+      # Supabase Storage (descarga mediada por el backend; la key debe ser
+      # la de servicio del bucket `documentos`).
+      - key: SUPABASE_STORAGE_URL
+        sync: false
+      - key: SUPABASE_STORAGE_KEY
+        sync: false

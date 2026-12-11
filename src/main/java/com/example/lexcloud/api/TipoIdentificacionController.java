@@ -6,6 +6,7 @@ import com.example.lexcloud.service.TipoIdentificacionService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -19,6 +20,8 @@ public class TipoIdentificacionController {
         this.tipoIdentificacionService = tipoIdentificacionService;
     }
 
+    // Fusión Fase 1A (B3): las escrituras de catálogo son SOLO súper admin (la guarda vive también en AbstractCatalogoService; doble capa, mismo criterio). Las lecturas quedan abiertas.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<TipoIdenficacionResponseDTO> guardar(@Valid @RequestBody TipoIdentificacionRequestDTO request) {
         return new ResponseEntity<>(tipoIdentificacionService.guardar(request), HttpStatus.CREATED);
@@ -52,12 +55,14 @@ public class TipoIdentificacionController {
         return ResponseEntity.ok(tipoIdentificacionService.listarPorNombre(nombre, page, size));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<TipoIdenficacionResponseDTO> actualizar(@PathVariable Integer id,
                                                               @Valid @RequestBody TipoIdentificacionRequestDTO request) {
         return ResponseEntity.ok(tipoIdentificacionService.actualizar(id, request));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         tipoIdentificacionService.eliminar(id);

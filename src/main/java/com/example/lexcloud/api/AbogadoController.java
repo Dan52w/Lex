@@ -6,6 +6,7 @@ import com.example.lexcloud.service.AbogadoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,6 +21,10 @@ public class AbogadoController {
     }
 
     // 1. Crear Abogado
+    // Fusión Fase 1A (B3): crear, actualizar, desactivar y reactivar
+    // abogados es solo admin (la guarda vive también en el servicio;
+    // doble capa, mismo criterio).
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @PostMapping
     public ResponseEntity<AbogadoResponseDTO> guardar(@Valid @RequestBody AbogadoRequestDTO request) {
         return new ResponseEntity<>(abogadoService.guardar(request), HttpStatus.CREATED);
@@ -27,6 +32,7 @@ public class AbogadoController {
 
     // 1b. P0-B2: listado base de abogados activos (vista /equipo del admin).
     // Solo admin (la guarda vive en el servicio).
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @GetMapping
     public ResponseEntity<List<AbogadoResponseDTO>> listarTodosActivos(
             @RequestParam(defaultValue = "0") int page,
@@ -79,12 +85,14 @@ public class AbogadoController {
     }
 
     // 4. Actualizar
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @PutMapping("/{id}")
     public ResponseEntity<AbogadoResponseDTO> actualizar(@PathVariable Integer id, @Valid @RequestBody AbogadoRequestDTO request) {
         return ResponseEntity.ok(abogadoService.actualizar(id, request));
     }
 
     // 5. Desactivar (Soft Delete)
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> desactivar(@PathVariable Integer id) {
         abogadoService.desactivarAbogado(id);
@@ -94,6 +102,7 @@ public class AbogadoController {
     // 6. Reactivar abogado (solo admin, guarda en el servicio).
     // El desactivar es DELETE /{id}; no hay PATCH /desactivar que espejear,
     // así que se usa PATCH /{id}/reactivar (ver CasoController).
+    @PreAuthorize("hasRole('SUPER_ADMIN') or hasRole('ADMINISTRADOR')")
     @PatchMapping("/{id}/reactivar")
     public ResponseEntity<Void> reactivar(@PathVariable Integer id) {
         abogadoService.reactivarAbogado(id);

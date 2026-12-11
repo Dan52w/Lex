@@ -6,6 +6,7 @@ import com.example.lexcloud.service.GeneroService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -19,6 +20,8 @@ public class GeneroController {
         this.generoService = generoService;
     }
 
+    // Fusión Fase 1A (B3): las escrituras de catálogo son SOLO súper admin (la guarda vive también en AbstractCatalogoService; doble capa, mismo criterio). Las lecturas quedan abiertas.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<GeneroResponseDTO> guardar(@Valid @RequestBody GeneroRequestDTO request) {
         return new ResponseEntity<>(generoService.guardar(request), HttpStatus.CREATED);
@@ -52,12 +55,14 @@ public class GeneroController {
         return ResponseEntity.ok(generoService.listarPorNombre(nombre, page, size));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<GeneroResponseDTO> actualizar(@PathVariable Integer id,
                                                                   @Valid @RequestBody GeneroRequestDTO request) {
         return ResponseEntity.ok(generoService.actualizar(id, request));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         generoService.eliminar(id);

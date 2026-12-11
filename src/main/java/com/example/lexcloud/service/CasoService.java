@@ -1,6 +1,7 @@
 package com.example.lexcloud.service;
 
 import com.example.lexcloud.dto.request.CasoRequestDTO;
+import com.example.lexcloud.dto.response.AsignacionDistritoResponseDTO;
 import com.example.lexcloud.dto.response.CasoResponseDTO;
 import java.util.List;
 
@@ -55,4 +56,18 @@ public interface CasoService {
     void desactivarCaso(Integer id);
     /** Solo admin: vuelve a activar un caso inactivo (no reactiva nada más). */
     void reactivarCaso(Integer id);
+
+    /**
+     * Asigna un abogado al caso por distrito judicial y disponibilidad
+     * (Fase 2B-1). Solo admin o Principal autorizado del caso (la guarda
+     * vive en la implementación). El distrito es el del caso; el abogado
+     * elegido es el de la misma firma con distrito compatible y menor
+     * carga de casos abiertos. Sin disponibilidad responde
+     * {@code asignado=false} (200, no error) y crea la alerta en app a
+     * los administradores de la firma y al solicitante; con asignación
+     * notifica al abogado asignado. Ambas notificaciones son best-effort
+     * y van DESPUÉS de guardar el vínculo y auditar. Ver
+     * CasoServiceImpl.asignarPorDistrito para la regla exacta.
+     */
+    AsignacionDistritoResponseDTO asignarPorDistrito(Integer idCaso);
 }

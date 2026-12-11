@@ -6,6 +6,7 @@ import com.example.lexcloud.service.EstratoEconomicoService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -19,6 +20,8 @@ public class EstratoEconomicoController {
         this.estratoEconomicoService = estratoEconomicoService;
     }
 
+    // Fusión Fase 1A (B3): las escrituras de catálogo son SOLO súper admin (la guarda vive también en AbstractCatalogoService; doble capa, mismo criterio). Las lecturas quedan abiertas.
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping
     public ResponseEntity<EstratoEconomicoResponseDTO> guardar(@Valid @RequestBody EstratoEconomicoRequestDTO request) {
         return new ResponseEntity<>(estratoEconomicoService.guardar(request), HttpStatus.CREATED);
@@ -52,12 +55,14 @@ public class EstratoEconomicoController {
         return ResponseEntity.ok(estratoEconomicoService.listarPorNombre(nombre, page, size));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<EstratoEconomicoResponseDTO> actualizar(@PathVariable Integer id,
                                                               @Valid @RequestBody EstratoEconomicoRequestDTO request) {
         return ResponseEntity.ok(estratoEconomicoService.actualizar(id, request));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> eliminar(@PathVariable Integer id) {
         estratoEconomicoService.eliminar(id);

@@ -178,6 +178,9 @@ public class AgendaServiceImpl implements AgendaService {
 
     @Override
     public List<AgendaResponseDTO> listarMisAgendas(LocalDateTime inicio, LocalDateTime fin, int page, int size) {
+        // Fase 2B-FIX (G1): la agenda es alcance del personal de firma
+        // (esta vía no pasa por verificarAccesoACaso).
+        contextoSeguridad.exigirPersonalDeFirma();
         validarRango(inicio, fin);
         // V5 (dashboard): la agenda es del ALCANCE del usuario, no de un
         // abogado concreto. Antes el front resolvía el abogado por persona
@@ -364,11 +367,13 @@ public class AgendaServiceImpl implements AgendaService {
 
     /**
      * M25: acceso a un caso para un LISTADO por caso. Devuelve false solo
-     * cuando verificarAccesoACaso deniega con SecurityException, que en ese
-     * método solo se lanza por el caso raíz (ver
-     * ContextoSeguridad.verificarAccesoACaso): el listado lo traduce en
-     * lista vacía en lugar de 403, sin guarda por id mágico en el
-     * servicio. Un caso inexistente o sin acceso sigue dando 404 genérico
+     * cuando verificarAccesoACaso deniega con SecurityException por el caso
+     * raíz (id 1, que nunca tiene agendas): el listado lo traduce en lista
+     * vacía en lugar de 403, sin guarda por id mágico en el servicio. Desde
+     * el fix G1 la SecurityException TAMBIÉN la lanza
+     * exigirPersonalDeFirma() para CLIENTE, así que ese caso NO se traga:
+     * se re-lanza y el llamador recibe 403 (H2, Fase 3). Un caso
+     * inexistente o sin acceso sigue dando 404 genérico
      * (EntityNotFoundException, no capturada aquí).
      */
     private boolean tieneAccesoACasoParaListado(Integer idCaso) {
@@ -376,7 +381,12 @@ public class AgendaServiceImpl implements AgendaService {
             contextoSeguridad.verificarAccesoACaso(idCaso);
             return true;
         } catch (SecurityException ex) {
-            return false;
+            // H2: solo el caso raíz consultado por personal de firma se
+            // traduce en lista vacía; un CLIENTE recibe 403.
+            if (!contextoSeguridad.esCliente() && Integer.valueOf(1).equals(idCaso)) {
+                return false;
+            }
+            throw ex;
         }
     }
 }

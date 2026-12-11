@@ -317,26 +317,27 @@ public class PersonaServiceImpl implements PersonaService {
 
     @Override
     public boolean existeCc(String cc) {
-        // A12: oráculo de existencia por cédula. Un admin ve el valor real;
-        // un no-admin solo obtiene true para su propia cédula; cualquier otra
-        // cédula (exista o no) responde false, sin filtrar nada.
+        // Fusión Fase 1A (B7): SOLO admin, igual que existeCorreo (A12
+        // queda sustituido). El oráculo cerrado anterior (un no-admin veía
+        // `true` solo para su propia cédula) se elimina: la consulta de
+        // existencia de cédulas es una herramienta de administración. Un
+        // no-admin recibe 403; sin autenticación la cadena responde 401
+        // antes de llegar aquí.
         // V5: el admin de firma solo ve el valor real dentro de su firma:
         // una cédula de otra firma responde false, sin filtrar nada.
         if (cc == null) {
             return false;
         }
+        if (!contextoSeguridad.esAdmin()) {
+            throw new SecurityException("Solo un administrador puede consultar si una cédula está registrada.");
+        }
         if (contextoSeguridad.esSuperAdmin()) {
             return personaRepository.existsByCc(cc);
         }
-        if (contextoSeguridad.esAdmin()) {
-            return personaRepository.findByCc(cc)
-                    .map(persona -> contextoSeguridad.resolverIdFirmaDePersona(persona.getId())
-                            .map(firma -> firma.equals(contextoSeguridad.idFirmaAutenticada().orElse(null)))
-                            .orElse(false))
-                    .orElse(false);
-        }
         return personaRepository.findByCc(cc)
-                .map(persona -> persona.getId().equals(contextoSeguridad.idPersonaAutenticada()))
+                .map(persona -> contextoSeguridad.resolverIdFirmaDePersona(persona.getId())
+                        .map(firma -> firma.equals(contextoSeguridad.idFirmaAutenticada().orElse(null)))
+                        .orElse(false))
                 .orElse(false);
     }
 

@@ -32,5 +32,12 @@ public record CasoRequestDTO(
         // token del usuario autenticado (ver AbogadoServiceImpl.guardar).
         // Sin firma resoluble la creación se rechaza con 400.
         Integer idFirma,
-        Integer idCasoPadre // Opcional
+        Integer idCasoPadre, // Opcional
+        // Fase 2B-1: distrito judicial del caso (V9). OPCIONAL y
+        // actualizable por PUT: null = sin cambio en PUT (en POST, sin
+        // distrito); cadena en blanco = se guarda NULL (limpia el
+        // distrito). Sin distrito el caso no se puede asignar por
+        // distrito (400 en el endpoint de asignación).
+        @Size(max = 100, message = "El distrito judicial no puede superar los 100 caracteres")
+        String distritoJudicial
 ) {}

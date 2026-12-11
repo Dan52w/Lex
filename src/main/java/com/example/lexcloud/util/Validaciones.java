@@ -45,6 +45,24 @@ public final class Validaciones {
     }
 
     /**
+     * Normaliza un texto opcional (Fase 2B-1, distrito judicial): recorta
+     * los espacios extremos; una cadena en blanco se convierte en
+     * {@code null} para que "sin valor" sea siempre NULL en BD y no una
+     * cadena vacía o llena de espacios (que rompería la comparación de
+     * distritos). Un {@code null} de entrada se devuelve tal cual.
+     *
+     * @param valor texto a normalizar, o null
+     * @return el texto recortado, o null si era null o en blanco
+     */
+    public static String normalizarTextoOpcional(String valor) {
+        if (valor == null) {
+            return null;
+        }
+        String limpio = valor.trim();
+        return limpio.isEmpty() ? null : limpio;
+    }
+
+    /**
      * Exige un texto no nulo, no vacío y no compuesto solo de espacios en blanco.
      *
      * @param valor texto a validar

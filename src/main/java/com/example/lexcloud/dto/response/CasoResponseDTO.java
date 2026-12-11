@@ -19,5 +19,7 @@ public record CasoResponseDTO(
         // 'Principal': los debe enriquecer el servicio (ver informe).
         Integer idFirma,
         Integer idCasoPadre,
-        Boolean activo
+        Boolean activo,
+        // Fase 2B-1: distrito judicial del caso (V9), null si no tiene.
+        String distritoJudicial
 ) {}

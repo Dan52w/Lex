@@ -17,5 +17,11 @@ public record AbogadoRequestDTO(
         // el servicio ya hace trim + requerirNoBlank, el DTO lo refleja.
         @NotBlank(message = "El abogado debe tener una tarjeta profesional")
         @Size(max = 255, message = "La tarjeta profesional no puede superar los 255 caracteres")
-        String tarjeta_Profesional
+        String tarjeta_Profesional,
+        // Fase 2B-1: distrito judicial de cobertura del abogado (V9).
+        // OPCIONAL: null = sin cambio en PUT (en POST, sin distrito);
+        // cadena en blanco = se guarda NULL (lo limpia). Sin distrito el
+        // abogado no es candidato a ninguna asignación por distrito.
+        @Size(max = 100, message = "El distrito judicial no puede superar los 100 caracteres")
+        String distritoJudicial
 ) {}

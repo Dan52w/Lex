@@ -13,5 +13,7 @@ public record AbogadoResponseDTO(Integer id,
                                  // correo vive en Login (vía Persona.login);
                                  // la página /equipo/[id] lo muestra.
                                  String correo,
-                                 Boolean activo) {
+                                 Boolean activo,
+                                 // Fase 2B-1: distrito judicial de cobertura (V9), null si no tiene.
+                                 String distritoJudicial) {
 }

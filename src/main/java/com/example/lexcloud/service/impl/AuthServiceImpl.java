@@ -88,13 +88,13 @@ public class AuthServiceImpl implements AuthService {
                 ? null : request.correo().trim().toLowerCase();
         String password = request.password();
 
-        // A6 — defensa en profundidad: la longitud (8..72) ya la valida el
+        // A6 — defensa en profundidad: la longitud (10..72) ya la valida el
         // DTO con @Size, pero el servicio no confía solo en el controlador.
         if (correo == null || correo.isBlank()) {
             log.warn("Registro fallido: correo vacío (idPersona={})", request.idPersona());
             throw new IllegalArgumentException(MENSAJE_REGISTRO_GENERICO);
         }
-        if (password == null || password.length() < 8 || password.length() > 72) {
+        if (password == null || password.length() < 10 || password.length() > 72) {
             log.warn("Registro fallido: longitud de contraseña fuera de rango (idPersona={})",
                     request.idPersona());
             throw new IllegalArgumentException(MENSAJE_REGISTRO_GENERICO);
@@ -182,18 +182,20 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public boolean existeCorreo(String correo) {
-        // S6: oráculo de existencia por correo, cerrado con el mismo patrón
-        // que PersonaServiceImpl.existeCc (A12). Un admin ve el valor real;
-        // un no-admin solo obtiene true para su propio correo; cualquier
-        // otro correo (exista o no) responde false, sin filtrar nada.
+        // Fusión Fase 1A (B7): SOLO admin. El oráculo cerrado anterior
+        // (un no-admin veía `true` solo para su propio correo) se elimina:
+        // la consulta de existencia de correos es una herramienta de
+        // administración, no de usuario. Un no-admin recibe 403 (el
+        // SecurityException lo traduce GlobalExceptionHandler); sin
+        // autenticación la cadena responde 401 antes de llegar aquí, así
+        // que ningún no autenticado obtiene oráculo alguno.
+        if (!contextoSeguridad.esAdmin()) {
+            throw new SecurityException("Solo un administrador puede consultar si un correo está registrado.");
+        }
         if (correo == null) {
             return false;
         }
         String normalizado = correo.trim().toLowerCase();
-        if (contextoSeguridad.esAdmin()) {
-            return loginRepository.existsByCorreo(normalizado);
-        }
-        String propio = contextoSeguridad.correoAutenticado();
-        return propio != null && normalizado.equals(propio.trim().toLowerCase());
+        return loginRepository.existsByCorreo(normalizado);
     }
 }

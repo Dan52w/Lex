@@ -122,6 +122,24 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(error, HttpStatus.UNAUTHORIZED);
     }
 
+    // 7b. Cuenta bloqueada temporalmente por intentos fallidos (429).
+    // Fusión Fase 1A (B7): la lanza AuthController.login cuando la cuenta
+    // acumula 5 fallos en 15 minutos. Mismo formato ErrorResponse que el
+    // filtro por IP y header Retry-After en segundos. El mensaje es
+    // genérico a propósito: no distingue si la cuenta existe.
+    @ExceptionHandler(DemasiadosIntentosException.class)
+    public ResponseEntity<ErrorResponse> handleDemasiadosIntentos(DemasiadosIntentosException ex) {
+        log.warn("Login bloqueado por intentos fallidos: {}", ex.getMessage());
+        ErrorResponse error = new ErrorResponse(
+                HttpStatus.TOO_MANY_REQUESTS.value(),
+                ex.getMessage(),
+                LocalDateTime.now()
+        );
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSegundos()))
+                .body(error);
+    }
+
     // 8. Parámetro de tipo incorrecto en la URL (400)
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<ErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {

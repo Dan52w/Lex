@@ -14,6 +14,12 @@ RUN ./gradlew dependencies --no-daemon
 
 # Copiamos código y construimos
 COPY src src
+# Fase 3 — la config real (application.properties, con secretos) NUNCA entra
+# en la imagen: .dockerignore la excluye del contexto y aquí se usa la
+# plantilla repo-segura, que solo tiene placeholders resueltos por variables
+# de entorno en tiempo de ejecución (ver render.yaml). Sin este paso, el
+# `COPY src src` de arriba horneaba las credenciales reales en el jar.
+RUN cp src/main/resources/application.properties.example src/main/resources/application.properties
 RUN ./gradlew build -x test --no-daemon
 
 # Etapa 2: Imagen de ejecución con Java 25

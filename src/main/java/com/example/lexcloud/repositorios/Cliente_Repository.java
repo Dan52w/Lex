@@ -75,6 +75,11 @@ public interface Cliente_Repository extends JpaRepository<Cliente, Integer> {
             "ORDER BY c.id")
     List<Cliente> findAllActivos(Pageable pageable);
 
+    // Fase 2B-2: ficha del cliente que inicia sesión como CLIENTE
+    // (clientes.id_persona, V10). Sin ficha vinculada no hay portal:
+    // el llamador responde 404 neutro (fail-closed).
+    Optional<Cliente> findByIdPersona(Integer idPersona);
+
     // =========================================================================
     // VARIANTES PAGINADAS
     // Misma consulta que arriba, con Pageable para no traer listas sin límite

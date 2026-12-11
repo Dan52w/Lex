@@ -4,6 +4,7 @@ import com.example.lexcloud.security.jwt.exception.AuthEntryPointJwt;
 import com.example.lexcloud.security.jwt.AuthTokenFilter;
 import com.example.lexcloud.security.jwt.JwtUtil;
 import com.example.lexcloud.security.service.TokenRevocadoService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -32,6 +33,12 @@ public class WebSecurityConfig {
 
     private final AuthEntryPointJwt unauthorizedHandler;
     private final JwtUtil jwtUtil;
+
+    // Orígenes CORS permitidos, separados por coma y sin trailing slash.
+    // Configurable con la variable LEXCLOUD_CORS_ORIGINS para agregar
+    // dominios (p. ej. lexcloud.akmonstudios.com) sin tocar código.
+    @Value("${lexcloud.cors.origins:http://localhost:3000,https://lex-cloud.vercel.app,https://lexcloud.akmonstudios.com}")
+    private String corsOrigins;
 
     public WebSecurityConfig(AuthEntryPointJwt unauthorizedHandler, JwtUtil jwtUtil) {
         this.unauthorizedHandler = unauthorizedHandler;
@@ -74,10 +81,10 @@ public class WebSecurityConfig {
         CorsConfiguration config = new CorsConfiguration();
 
         // IMPORTANTE: No usar trailing slashes en los dominios
-        config.setAllowedOrigins(Arrays.asList(
-                "http://localhost:3000",
-                "https://lex-cloud.vercel.app"
-        ));
+        config.setAllowedOrigins(Arrays.stream(corsOrigins.split(","))
+                .map(String::trim)
+                .filter(origen -> !origen.isEmpty())
+                .toList());
 
         // S5 — PATCH: los 8 endpoints PATCH (reactivar, autorizar,
         // desautorizar, rechazar, desactivar) fallaban el preflight del

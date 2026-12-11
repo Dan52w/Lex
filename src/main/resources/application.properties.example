@@ -46,6 +46,11 @@ lexcloud.upload.dir=uploads/documentos
 lexcloud.jwt.secret=${JWT_SECRET}
 lexcloud.jwt.expiration=86400000
 
+# Orígenes CORS permitidos (separados por coma, sin trailing slash).
+# Agregar aquí cualquier dominio nuevo del front, o fijar la variable
+# LEXCLOUD_CORS_ORIGINS en el entorno sin tocar este archivo.
+lexcloud.cors.origins=${LEXCLOUD_CORS_ORIGINS:http://localhost:3000,https://lex-cloud.vercel.app,https://lexcloud.akmonstudios.com}
+
 # Supabase Storage (descarga mediada por el backend; la URL nunca se expone
 # al cliente). La key debe ser la de servicio del bucket `documentos`.
 supabase.storage.url=${SUPABASE_STORAGE_URL}

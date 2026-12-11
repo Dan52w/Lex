@@ -147,10 +147,13 @@ public class WebSecurityConfig {
                                 .requestMatchers(HttpMethod.GET, "/api/documentos/descargar").permitAll()
                                 // Fase 3 — /health es público a propósito:
                                 // Render lo usa como healthCheckPath y
-                                // UptimeRobot como keep-alive. Solo verifica
+                                // UptimeRobot como keep-alive (su plan
+                                // gratuito chequea con HEAD, por eso se
+                                // permiten GET y HEAD). Solo verifica
                                 // conectividad con la BD y responde UP/DOWN
                                 // sin exponer detalles internos.
                                 .requestMatchers(HttpMethod.GET, "/health").permitAll()
+                                .requestMatchers(HttpMethod.HEAD, "/health").permitAll()
                                 .anyRequest().authenticated()
                 );
 

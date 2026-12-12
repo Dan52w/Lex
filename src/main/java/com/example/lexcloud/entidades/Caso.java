@@ -63,6 +63,23 @@ public class Caso {
     @Column(name = "distrito_judicial", length = 100)
     private String distritoJudicial;
 
+    /**
+     * Flujos por rama (V16): fecha del hecho que dispara la
+     * caducidad/prescripción (hecho dañoso, terminación del contrato,
+     * vencimiento del título, pago en repetición...). Nullable: sin
+     * ella no se agenda caducidad automática al crear el caso.
+     */
+    @Column(name = "fecha_hecho")
+    private LocalDate fechaHecho;
+
+    /**
+     * Flujos por rama (V16): fecha en que se entiende notificado el
+     * acto/demanda. Si la notificación fue electrónica, ya incluye los
+     * 2 días hábiles de la Ley 2213/2022 (ver EventoPlazo.NOTIFICACION).
+     */
+    @Column(name = "fecha_notificacion")
+    private LocalDate fechaNotificacion;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_estado", nullable = false)
     private Estado estado;
@@ -228,6 +245,22 @@ public class Caso {
 
     public void setRadicadoJudicial(String radicadoJudicial) {
         this.radicadoJudicial = radicadoJudicial;
+    }
+
+    public LocalDate getFechaHecho() {
+        return fechaHecho;
+    }
+
+    public void setFechaHecho(LocalDate fechaHecho) {
+        this.fechaHecho = fechaHecho;
+    }
+
+    public LocalDate getFechaNotificacion() {
+        return fechaNotificacion;
+    }
+
+    public void setFechaNotificacion(LocalDate fechaNotificacion) {
+        this.fechaNotificacion = fechaNotificacion;
     }
 
     public String getDistritoJudicial() {

@@ -135,11 +135,13 @@ class AsignacionApoyoServiceImplTest {
                 mock(GeneradorRadicados.class),
                 mock(AuditoriaSeguridadService.class),
                 mock(NotificacionService.class),
-                mock(GuardaPermisosVinculo.class));
+                mock(GuardaPermisosVinculo.class),
+                mock(com.example.lexcloud.service.FlujoCasoService.class),
+                mock(com.example.lexcloud.repositorios.CasoFlujo_Repository.class));
 
         CasoRequestDTO request = new CasoRequestDTO(
                 null, 1, "Título", "Descripción", null, 1, 1,
-                LocalDate.now(), 10, null, null);
+                LocalDate.now(), 10, null, null, null, null);
         assertThrows(SecurityException.class, () -> servicio.guardar(request));
         verify(casoRepository, never()).save(any(Caso.class));
     }

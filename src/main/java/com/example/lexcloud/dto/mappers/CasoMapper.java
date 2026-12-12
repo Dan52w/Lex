@@ -18,6 +18,9 @@ public interface CasoMapper {
     @Mapping(source = "subtipo_Caso.id", target = "idSubtipo")
     @Mapping(source = "firma.id", target = "idFirma")
     @Mapping(source = "casoPadre.id", target = "idCasoPadre")
+    // V16: etapa/flujo viven en caso_flujo; los enriquece CasoServiceImpl.
+    @Mapping(target = "etapaActualNombre", ignore = true)
+    @Mapping(target = "flujoNombre", ignore = true)
     CasoResponseDTO toResponse(Caso caso);
 
     // 2. De Request a Entidad (Entrada)
@@ -30,6 +33,12 @@ public interface CasoMapper {
     @Mapping(target = "activo", constant = "true")
     @Mapping(target = "firma", ignore = true)
     @Mapping(target = "radicadoInterno", ignore = true)
+    @Mapping(target = "radicadoJudicial", source = "radicadoJudicial")
+    @Mapping(target = "vinculo_Casos", ignore = true)
+    @Mapping(target = "agendas", ignore = true)
+    @Mapping(target = "historial_Cambios", ignore = true)
+    @Mapping(target = "documentos", ignore = true)
+    @Mapping(target = "subCasos", ignore = true)
     Caso toEntity(CasoRequestDTO request);
 
     List<CasoResponseDTO> toResponseList(List<Caso> casos);

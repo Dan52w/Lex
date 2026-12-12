@@ -164,6 +164,12 @@ public class AuditoriaSeguridadService {
     public static final String ACCION_DOCUMENTO_CLIENTE_DESCARGADO =
             "DOCUMENTO_CLIENTE_DESCARGADO";
 
+    /** Flujos por rama (V16): se asignó el flujo de su rama a un caso. */
+    public static final String ACCION_FLUJO_ASIGNADO = "FLUJO_ASIGNADO";
+
+    /** Flujos por rama (V16): el caso avanzó/retrocedió de etapa. */
+    public static final String ACCION_ETAPA_CAMBIO = "ETAPA_CAMBIO";
+
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;
 

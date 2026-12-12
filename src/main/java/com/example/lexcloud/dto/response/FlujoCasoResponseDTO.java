@@ -1,0 +1,54 @@
+package com.example.lexcloud.dto.response;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * Estado del flujo de un caso (GET /api/casos/{id}/flujo y respuestas de
+ * asignar/cambiar etapa). Sin flujo asignado: {@code asignado=false} y el
+ * resto null/vacío (casos anteriores a V16; no se inventa etapa).
+ * {@code checklistIncompleto} es solo aviso: nunca bloquea el avance.
+ */
+public record FlujoCasoResponseDTO(
+        boolean asignado,
+        FlujoResponseDTO flujo,
+        FlujoResponseDTO.EtapaDTO etapaActual,
+        List<ChecklistItemDTO> checklist,
+        List<TransicionDTO> transiciones,
+        List<PropuestaDTO> propuestas,
+        boolean checklistIncompleto
+) {
+    public record ChecklistItemDTO(
+            Integer idItem,
+            String texto,
+            String tipo,
+            Boolean sugerido,
+            boolean hecho,
+            String hechoPorNombre,
+            LocalDateTime hechoEn,
+            String nota
+    ) {}
+
+    public record TransicionDTO(
+            Integer idEtapaDestino,
+            String nombre,
+            String tipo
+    ) {}
+
+    /**
+     * Plazo típico de la etapa actual propuesto como agenda de
+     * vencimiento. {@code fechaSugerida} null cuando el evento no se
+     * puede fechar (AUDIENCIA, EJECUTORIA, MANUAL o falta la fecha del
+     * caso): el abogado la fija al confirmar.
+     */
+    public record PropuestaDTO(
+            Integer idPlazo,
+            String nombre,
+            Integer cantidad,
+            String tipoTermino,
+            String evento,
+            Boolean esCaducidad,
+            LocalDateTime fechaSugerida,
+            String descripcion
+    ) {}
+}

@@ -21,5 +21,11 @@ public record CasoResponseDTO(
         Integer idCasoPadre,
         Boolean activo,
         // Fase 2B-1: distrito judicial del caso (V9), null si no tiene.
-        String distritoJudicial
+        String distritoJudicial,
+        // Flujos por rama (V16): insignia de etapa en la lista. Null si
+        // el caso no tiene flujo asignado (casos anteriores a V16).
+        String etapaActualNombre,
+        String flujoNombre,
+        LocalDate fechaHecho,
+        LocalDate fechaNotificacion
 ) {}

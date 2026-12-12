@@ -39,5 +39,10 @@ public record CasoRequestDTO(
         // distrito). Sin distrito el caso no se puede asignar por
         // distrito (400 en el endpoint de asignación).
         @Size(max = 100, message = "El distrito judicial no puede superar los 100 caracteres")
-        String distritoJudicial
+        String distritoJudicial,
+        // Flujos por rama (V16): fechas que disparan caducidad/
+        // prescripción. OPCIONALES; en PUT null = sin cambio.
+        // fechaNotificacion ya incluye el +2 de notificación electrónica.
+        LocalDate fechaHecho,
+        LocalDate fechaNotificacion
 ) {}

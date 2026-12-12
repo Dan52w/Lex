@@ -9,6 +9,7 @@ import com.example.lexcloud.repositorios.*;
 import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.CasoService;
+import com.example.lexcloud.service.FlujoCasoService;
 import com.example.lexcloud.service.GeneradorRadicados;
 import com.example.lexcloud.service.NotificacionService;
 import com.example.lexcloud.util.BusquedaUtil;
@@ -63,6 +64,8 @@ public class CasoServiceImpl implements CasoService {
     private final AuditoriaSeguridadService auditoriaService;
     private final NotificacionService notificacionService;
     private final GuardaPermisosVinculo guardaPermisosVinculo;
+    private final FlujoCasoService flujoCasoService;
+    private final CasoFlujo_Repository casoFlujoRepository;
 
     private static final Logger log = LoggerFactory.getLogger(CasoServiceImpl.class);
 
@@ -81,7 +84,9 @@ public class CasoServiceImpl implements CasoService {
                            GeneradorRadicados generadorRadicados,
                            AuditoriaSeguridadService auditoriaService,
                            NotificacionService notificacionService,
-                           GuardaPermisosVinculo guardaPermisosVinculo) {
+                           GuardaPermisosVinculo guardaPermisosVinculo,
+                           FlujoCasoService flujoCasoService,
+                           CasoFlujo_Repository casoFlujoRepository) {
         this.casoRepository = casoRepository;
         this.estadoRepository = estadoRepository;
         this.subtipoRepository = subtipoRepository;
@@ -98,6 +103,8 @@ public class CasoServiceImpl implements CasoService {
         this.auditoriaService = auditoriaService;
         this.notificacionService = notificacionService;
         this.guardaPermisosVinculo = guardaPermisosVinculo;
+        this.flujoCasoService = flujoCasoService;
+        this.casoFlujoRepository = casoFlujoRepository;
     }
 
     @Override
@@ -217,7 +224,16 @@ public class CasoServiceImpl implements CasoService {
         // lo autoriza al radicar el caso (ver VinculoCasoServiceImpl).
         crearVinculo(casoGuardado, contextoSeguridad.idPersonaAutenticada(), cliente);
 
-        return casoMapper.toResponse(casoGuardado);
+        // Flujos por rama (V16): el caso entra a la primera etapa de su
+        // flujo y, si trae fecha de hecho/notificación y el flujo tiene
+        // caducidad/prescripción fechable, se agenda ese vencimiento
+        // (única agenda automática). Sin flujo aplicable no pasa nada:
+        // el caso se crea igual. fechaHecho/fechaNotificacion ya las
+        // copió el mapper desde el DTO.
+        flujoCasoService.asignarFlujoAlCrearCaso(
+                casoGuardado, contextoSeguridad.idPersonaAutenticada());
+
+        return enriquecerConFlujo(casoGuardado);
     }
 
     @Override
@@ -290,6 +306,13 @@ public class CasoServiceImpl implements CasoService {
         }
         if (request.fecha_Inicio() != null) {
             oldCaso.setFecha_Inicio(request.fecha_Inicio());
+        }
+        // V16: fechas de caducidad actualizables; null = sin cambio.
+        if (request.fechaHecho() != null) {
+            oldCaso.setFechaHecho(request.fechaHecho());
+        }
+        if (request.fechaNotificacion() != null) {
+            oldCaso.setFechaNotificacion(request.fechaNotificacion());
         }
 
         if (request.idEstado() != null) {
@@ -366,7 +389,7 @@ public class CasoServiceImpl implements CasoService {
                     "El caso «" + tituloCaso + "» cambió de estado",
                     "El caso «" + tituloCaso + "» pasó de «" + estadoAnterior + "» a «" + estadoNuevo + "».");
         }
-        return casoMapper.toResponse(casoActualizado);
+        return enriquecerConFlujo(casoActualizado);
     }
 
     // Métodos de consulta...
@@ -573,7 +596,7 @@ public class CasoServiceImpl implements CasoService {
     public CasoResponseDTO buscarPorRadicadoInterno(String radicadoInterno, Integer idPersona) {
         contextoSeguridad.verificarMismaPersona(idPersona);
         return casoRepository.findByRadicadoInternoAndPersona(radicadoInterno, idPersona)
-                .map(casoMapper::toResponse)
+                .map(this::enriquecerConFlujo)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
     }
 
@@ -581,7 +604,7 @@ public class CasoServiceImpl implements CasoService {
     public CasoResponseDTO buscarPorRadicadoJudicial(String radicadoJudicial, Integer idPersona) {
         contextoSeguridad.verificarMismaPersona(idPersona);
         return casoRepository.findByRadicadoJudicialAndPersona(radicadoJudicial, idPersona)
-                .map(casoMapper::toResponse)
+                .map(this::enriquecerConFlujo)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
     }
 
@@ -641,7 +664,7 @@ public class CasoServiceImpl implements CasoService {
         // M25: verificarAccesoACaso ya rechaza el caso raíz.
         contextoSeguridad.verificarAccesoACaso(id);
         return casoRepository.findById(id)
-                .map(casoMapper::toResponse)
+                .map(this::enriquecerConFlujo)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
     }
 
@@ -1228,9 +1251,52 @@ public class CasoServiceImpl implements CasoService {
      * JPQL en la rama admin.
      */
     private List<CasoResponseDTO> aResponse(List<Caso> casos) {
-        return casos.stream()
+        List<Caso> visibles = casos.stream()
                 .filter(c -> c.getId() != 1)
-                .map(casoMapper::toResponse)
                 .collect(Collectors.toList());
+        // V16: insignia de etapa/flujo en una sola consulta por lote.
+        Map<Integer, CasoFlujo> flujoPorCaso = flujoPorCaso(visibles);
+        return visibles.stream()
+                .map(caso -> conFlujo(casoMapper.toResponse(caso), flujoPorCaso.get(caso.getId())))
+                .collect(Collectors.toList());
+    }
+
+    /** DTO del caso con etapaActualNombre/flujoNombre (null sin flujo). */
+    private CasoResponseDTO enriquecerConFlujo(Caso caso) {
+        CasoFlujo casoFlujo = caso.getId() != null
+                ? Optional.ofNullable(casoFlujoRepository.findByCaso_Id(caso.getId()))
+                        .orElse(Optional.empty()).orElse(null)
+                : null;
+        return conFlujo(casoMapper.toResponse(caso), casoFlujo);
+    }
+
+    private Map<Integer, CasoFlujo> flujoPorCaso(List<Caso> casos) {
+        if (casos.isEmpty()) {
+            return Map.of();
+        }
+        List<CasoFlujo> flujos = casoFlujoRepository.findByCaso_IdIn(
+                casos.stream().map(Caso::getId).collect(Collectors.toList()));
+        if (flujos == null || flujos.isEmpty()) {
+            return Map.of();
+        }
+        return flujos.stream()
+                .filter(cf -> cf.getCaso() != null && cf.getCaso().getId() != null)
+                .collect(Collectors.toMap(cf -> cf.getCaso().getId(), cf -> cf,
+                        (primero, segundo) -> primero));
+    }
+
+    private CasoResponseDTO conFlujo(CasoResponseDTO dto, CasoFlujo casoFlujo) {
+        if (casoFlujo == null) {
+            return dto;
+        }
+        return new CasoResponseDTO(
+                dto.id(), dto.titulo(), dto.descripcion(), dto.estadoNombre(),
+                dto.idEstado(), dto.subtipoNombre(), dto.idSubtipo(),
+                dto.radicadoInterno(), dto.radicadoJudicial(), dto.fecha_Inicio(),
+                dto.idFirma(), dto.idCasoPadre(), dto.activo(), dto.distritoJudicial(),
+                casoFlujo.getEtapaActual() != null
+                        ? casoFlujo.getEtapaActual().getNombre() : null,
+                casoFlujo.getFlujo() != null ? casoFlujo.getFlujo().getNombre() : null,
+                dto.fechaHecho(), dto.fechaNotificacion());
     }
 }

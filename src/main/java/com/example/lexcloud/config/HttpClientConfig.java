@@ -41,9 +41,9 @@ public class HttpClientConfig {
         // global, que afectaría a todo el proceso).
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
             @Override
-            protected void prepareConnection(HttpURLConnection connection)
+            protected void prepareConnection(HttpURLConnection connection, String httpMethod)
                     throws IOException {
-                super.prepareConnection(connection);
+                super.prepareConnection(connection, httpMethod);
                 connection.setInstanceFollowRedirects(false);
             }
         };

@@ -24,16 +24,16 @@ public class UserDetailsServiceImpl implements UserDetailsService {
         // OWASP: normalizar igual que en el registro (trim + minúsculas)
         // también aquí, para que cualquier llamador (login o filtro JWT)
         // resuelva la misma cuenta.
-        email = email == null ? null
+        final String correo = email == null ? null
                 : email.trim().toLowerCase(java.util.Locale.ROOT);
         // SVC-7: una sola consulta (correo + persona activa) en vez de dos.
         // El Login trae la Persona asociada (lazy, dentro de la transacción);
         // si el correo no existe o la persona está inactiva, el resultado es
         // el mismo: además de ahorrar una consulta, no se revela si el correo
         // existe pero la cuenta está inactiva (anti-enumeración).
-        Login login = loginRepository.findByCorreoAndPersonaActiva(email)
+        Login login = loginRepository.findByCorreoAndPersonaActiva(correo)
                 .orElseThrow(() -> new UsernameNotFoundException(
-                        "Correo no registrado o usuario inactivo: " + email));
+                        "Correo no registrado o usuario inactivo: " + correo));
 
         // 3. Construimos el UserDetails con la información del login
         return UserDetailsImpl.build(login.getPersona(), login);

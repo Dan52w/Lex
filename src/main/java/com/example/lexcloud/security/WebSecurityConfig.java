@@ -139,7 +139,7 @@ public class WebSecurityConfig {
                                 "default-src 'none'; frame-ancestors 'none'"))
                         .referrerPolicy(referrer -> referrer.policy(
                                 ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
-                        .permissionsPolicy(permissions -> permissions.policy(
+                        .permissionsPolicyHeader(permissions -> permissions.policy(
                                 "camera=(), microphone=(), geolocation=(), "
                                         + "payment=(), usb=(), interest-cohort=()"))
                         .httpStrictTransportSecurity(hsts -> hsts

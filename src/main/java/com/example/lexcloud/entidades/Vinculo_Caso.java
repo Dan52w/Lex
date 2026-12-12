@@ -43,6 +43,29 @@ public class Vinculo_Caso {
     @JoinColumn(name = "id_vinculo", nullable = false)
     private Vinculo vinculo;
 
+    /**
+     * Permisos de trabajo del vínculo (V15): qué puede hacer la persona
+     * vinculada con el caso además de verlo. DEFAULT TRUE en BD y en la
+     * entidad: los vínculos existentes y los nuevos sin permisos
+     * explícitos conservan el comportamiento anterior (todo permitido).
+     * El admin de la firma o el Principal autorizado puede recortarlos
+     * (PUT /api/vinculo-casos/{id}/permisos); un administrador o el
+     * Principal autorizado nunca queda limitado por estos flags.
+     */
+    @NotNull
+    @Column(name = "puede_editar", nullable = false)
+    private Boolean puedeEditar = true;
+
+    /** Ver {@link #puedeEditar}: subir/generar/eliminar documentos. */
+    @NotNull
+    @Column(name = "puede_documentos", nullable = false)
+    private Boolean puedeDocumentos = true;
+
+    /** Ver {@link #puedeEditar}: crear/editar/desactivar agendas. */
+    @NotNull
+    @Column(name = "puede_agendar", nullable = false)
+    private Boolean puedeAgendar = true;
+
     public Integer getId() {
         return id;
     }
@@ -99,6 +122,30 @@ public class Vinculo_Caso {
 
     public void setVinculo(Vinculo vinculo) {
         this.vinculo = vinculo;
+    }
+
+    public Boolean getPuedeEditar() {
+        return puedeEditar;
+    }
+
+    public void setPuedeEditar(Boolean puedeEditar) {
+        this.puedeEditar = puedeEditar;
+    }
+
+    public Boolean getPuedeDocumentos() {
+        return puedeDocumentos;
+    }
+
+    public void setPuedeDocumentos(Boolean puedeDocumentos) {
+        this.puedeDocumentos = puedeDocumentos;
+    }
+
+    public Boolean getPuedeAgendar() {
+        return puedeAgendar;
+    }
+
+    public void setPuedeAgendar(Boolean puedeAgendar) {
+        this.puedeAgendar = puedeAgendar;
     }
 
     // Igualdad por identidad de BD: dos instancias representan la misma

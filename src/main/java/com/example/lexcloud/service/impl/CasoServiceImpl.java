@@ -62,6 +62,7 @@ public class CasoServiceImpl implements CasoService {
     private final GeneradorRadicados generadorRadicados;
     private final AuditoriaSeguridadService auditoriaService;
     private final NotificacionService notificacionService;
+    private final GuardaPermisosVinculo guardaPermisosVinculo;
 
     private static final Logger log = LoggerFactory.getLogger(CasoServiceImpl.class);
 
@@ -79,7 +80,8 @@ public class CasoServiceImpl implements CasoService {
                            ContextoSeguridad contextoSeguridad,
                            GeneradorRadicados generadorRadicados,
                            AuditoriaSeguridadService auditoriaService,
-                           NotificacionService notificacionService) {
+                           NotificacionService notificacionService,
+                           GuardaPermisosVinculo guardaPermisosVinculo) {
         this.casoRepository = casoRepository;
         this.estadoRepository = estadoRepository;
         this.subtipoRepository = subtipoRepository;
@@ -95,12 +97,19 @@ public class CasoServiceImpl implements CasoService {
         this.generadorRadicados = generadorRadicados;
         this.auditoriaService = auditoriaService;
         this.notificacionService = notificacionService;
+        this.guardaPermisosVinculo = guardaPermisosVinculo;
     }
 
     @Override
     @Transactional
     public CasoResponseDTO guardar(CasoRequestDTO request) {
         Validaciones.requerirNoNulo(request, "request");
+        // V15: crear casos es solo de SUPER_ADMIN, ADMINISTRADOR o
+        // ABOGADO. SECRETARIA (y CLIENTE) reciben 403. Doble capa con el
+        // @PreAuthorize de CasoController: aquí el rol se resuelve contra
+        // BD, no contra el JWT, que puede quedar desactualizado tras un
+        // cambio de rol. Va ANTES de resolver firma o cargar nada.
+        exigirRolQueCreaCasos();
         // P0-B2 + N11: idFirma opcional, resuelta por el método central
         // (explícita > token). Sin firma resoluble la creación se rechaza
         // con 400 claro.
@@ -218,6 +227,9 @@ public class CasoServiceImpl implements CasoService {
         Validaciones.requerirNoNulo(request, "request");
         // M25: verificarAccesoACaso ya rechaza el caso raíz.
         contextoSeguridad.verificarAccesoACaso(id);
+        // V15: editar el caso exige puede_editar en el vínculo, salvo
+        // admin o Principal autorizado (exentos en la guarda).
+        guardaPermisosVinculo.exigirPuedeEditar(id);
 
         Caso oldCaso = casoRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
@@ -1183,6 +1195,24 @@ public class CasoServiceImpl implements CasoService {
         historial.setDescripcion(descripcion);
         historial.setFecha(LocalDate.now(ZONA_BOGOTA));
         historialCambioRepository.save(historial);
+    }
+
+    /**
+     * V15: solo SUPER_ADMIN, ADMINISTRADOR o ABOGADO crean casos. El rol
+     * se resuelve contra BD (persona del token), como esAdmin/esSuperAdmin
+     * de ContextoSeguridad. Sin persona o sin rol: 403 fail-closed.
+     */
+    private void exigirRolQueCreaCasos() {
+        String rol = personaRepository.findById(contextoSeguridad.idPersonaAutenticada())
+                .map(persona -> persona.getRol() != null ? persona.getRol().getNombre() : null)
+                .orElse(null);
+        if (rol == null
+                || !("SUPER_ADMIN".equalsIgnoreCase(rol.trim())
+                        || "ADMINISTRADOR".equalsIgnoreCase(rol.trim())
+                        || "ABOGADO".equalsIgnoreCase(rol.trim()))) {
+            throw new SecurityException(
+                    "Solo un administrador o un abogado puede crear casos.");
+        }
     }
 
     /** Verdadero si el estado pertenece al conjunto terminal (A4). */

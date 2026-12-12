@@ -27,10 +27,22 @@ public interface VinculoCasoMapper {
     // M13: el DTO de respuesta CONSERVA el campo `autorizado` para no romper
     // el front; se deriva del estado (AUTORIZADO), nunca se lee de un flag.
     @Mapping(target = "autorizado", expression = "java(com.example.lexcloud.entidades.EstadoVinculo.AUTORIZADO.equals(vinculoCaso.getEstado()))")
+    // V15: permisos del vínculo; null (datos viejos sin backfill) = TRUE,
+    // como el DEFAULT de la columna.
+    @Mapping(target = "puedeEditar", expression = "java(!Boolean.FALSE.equals(vinculoCaso.getPuedeEditar()))")
+    @Mapping(target = "puedeDocumentos", expression = "java(!Boolean.FALSE.equals(vinculoCaso.getPuedeDocumentos()))")
+    @Mapping(target = "puedeAgendar", expression = "java(!Boolean.FALSE.equals(vinculoCaso.getPuedeAgendar()))")
     VinculoCasoResponseDTO toResponse(Vinculo_Caso vinculoCaso);
 
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "estado", ignore = true)
+    // V15: los permisos nunca vienen del request de vinculación; nacen en
+    // TRUE (default de la entidad) y solo cambian por
+    // PUT /api/vinculo-casos/{id}/permisos o al aplicar una asignación
+    // de apoyo, donde el servicio los fija explícitamente.
+    @Mapping(target = "puedeEditar", ignore = true)
+    @Mapping(target = "puedeDocumentos", ignore = true)
+    @Mapping(target = "puedeAgendar", ignore = true)
     @Mapping(target = "personaFirma", ignore = true)
     @Mapping(target = "cliente", ignore = true)
     @Mapping(target = "caso", ignore = true)

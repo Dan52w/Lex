@@ -1,5 +1,6 @@
 package com.example.lexcloud.api;
 
+import com.example.lexcloud.dto.request.PermisosVinculoRequestDTO;
 import com.example.lexcloud.dto.request.VinculoCasoRequestDTO;
 import com.example.lexcloud.dto.response.VinculoCasoResponseDTO;
 import com.example.lexcloud.service.VinculoCasoService;
@@ -88,6 +89,16 @@ public class VinculoCasoController {
     public ResponseEntity<Void> rechazarAcceso(@PathVariable Integer id) {
         vinculoCasoService.rechazarAcceso(id);
         return ResponseEntity.noContent().build();
+    }
+
+    // V15: permisos de trabajo del vínculo (editar/documentos/agendar).
+    // Solo admin de la firma del caso o Principal autorizado; guarda en
+    // el servicio. Devuelve el vínculo actualizado.
+    @PutMapping("/{id}/permisos")
+    public ResponseEntity<VinculoCasoResponseDTO> actualizarPermisos(
+            @PathVariable Integer id,
+            @Valid @RequestBody PermisosVinculoRequestDTO request) {
+        return ResponseEntity.ok(vinculoCasoService.actualizarPermisos(id, request));
     }
 
     @DeleteMapping("/{id}")

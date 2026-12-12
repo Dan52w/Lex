@@ -10,5 +10,10 @@ public record VinculoCasoResponseDTO(Integer id,
                                      String tituloCaso,
                                      Integer idVinculo,
                                      String nombreVinculo,
-                                     boolean autorizado) {
+                                     boolean autorizado,
+                                     // V15: permisos de trabajo del vínculo
+                                     // (editar caso / documentos / agendas).
+                                     boolean puedeEditar,
+                                     boolean puedeDocumentos,
+                                     boolean puedeAgendar) {
 }

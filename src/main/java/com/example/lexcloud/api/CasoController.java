@@ -27,7 +27,11 @@ public class CasoController {
         this.plantillaService = plantillaService;
     }
 
-    // Crear un nuevo caso
+    // Crear un nuevo caso. V15: solo SUPER_ADMIN, ADMINISTRADOR o
+    // ABOGADO; SECRETARIA (y CLIENTE) reciben 403. Doble capa: este
+    // @PreAuthorize por rol y la misma guarda en CasoServiceImpl.guardar
+    // resuelta contra BD (el rol del JWT puede quedar desactualizado).
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMINISTRADOR', 'ABOGADO')")
     @PostMapping
     public ResponseEntity<CasoResponseDTO> crearCaso(@Valid @RequestBody CasoRequestDTO request) {
         return new ResponseEntity<>(casoService.guardar(request), HttpStatus.CREATED);

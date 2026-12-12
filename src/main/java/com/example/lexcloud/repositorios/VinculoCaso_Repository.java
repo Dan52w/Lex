@@ -88,6 +88,18 @@ public interface VinculoCaso_Repository extends JpaRepository<Vinculo_Caso, Inte
     // devolver 409 con mensaje claro en vez de la violación genérica).
     boolean existsByPersonaFirma_IdAndCliente_IdAndCaso_Id(Integer personaId, Integer clienteId, Integer casoId);
 
+    // 2c. V15: ¿la persona ya tiene ALGÚN vínculo con el caso, en
+    // cualquier estado? Aplicar una asignación de apoyo no pisa vínculos
+    // existentes ni su estado (un RECHAZADO previo no se revive).
+    boolean existsByPersonaFirma_IdAndCaso_Id(Integer personaId, Integer casoId);
+
+    // 2d. V15: vínculos de una persona con un caso en un estado dado.
+    // La guarda de permisos por vínculo lee de aquí el/los vínculos
+    // AUTORIZADO del actor (con datos viejos multi-cliente puede haber
+    // más de uno; basta que uno conceda el permiso o sea 'Principal').
+    List<Vinculo_Caso> findByPersonaFirma_IdAndCaso_IdAndEstado(
+            Integer personaId, Integer casoId, EstadoVinculo estado);
+
     // 3. Listar los abogados/personal asignados a un caso (solo vínculos con el
     // estado indicado; el servicio pide AUTORIZADO). Optimizado con FETCH.
     @Query(Q_PERSONAL_ASIGNADO_AL_CASO)

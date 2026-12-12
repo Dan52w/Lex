@@ -146,6 +146,23 @@ public class AuditoriaSeguridadService {
      * archivo en storage se compensa borrándolo si algo revierte).
      */
     public static final String ACCION_DOCUMENTO_GENERADO = "DOCUMENTO_GENERADO";
+    /**
+     * Acción: documento temporal generado desde una plantilla a partir
+     * de un cliente sin caso (V15, fail-closed: misma transacción que
+     * el registro temporal y el historial del cliente; el detalle
+     * nunca lleva el token de descarga).
+     */
+    public static final String ACCION_DOCUMENTO_CLIENTE_GENERADO =
+            "DOCUMENTO_CLIENTE_GENERADO";
+    /**
+     * Acción: descarga de un documento temporal de cliente por su
+     * enlace de 7 días (V15, fail-closed: si la auditoría falla, el
+     * archivo no se entrega; el enlace es reutilizable, así que se
+     * puede reintentar). El actor es quien generó el documento, como
+     * en la descarga por enlace firmado de documentos de caso.
+     */
+    public static final String ACCION_DOCUMENTO_CLIENTE_DESCARGADO =
+            "DOCUMENTO_CLIENTE_DESCARGADO";
 
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;

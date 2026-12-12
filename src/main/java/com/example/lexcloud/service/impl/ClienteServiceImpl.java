@@ -89,6 +89,13 @@ public class ClienteServiceImpl implements ClienteService {
     @Override
     @Transactional
     public ClienteResponseDTO guardar(ClienteRequestDTO request) {
+        // V15 (11-dic-2026): crear clientes es solo admin (súper o de
+        // firma, por el flag es_admin) o ABOGADO; la SECRETARIA (y
+        // cualquier otro rol, incluido CLIENTE) recibe 403. Segunda
+        // capa tras el @PreAuthorize de ClienteController: el nombre
+        // de rol del principal se reconstruye en cada petición desde
+        // la BD (UserDetailsImpl.build), así que no queda desactualizado.
+        exigirPuedeCrearCliente();
         // P0-B2 + N11: idFirma opcional, resuelta por el método central
         // (explícita > token). Sin firma resoluble la creación se rechaza
         // con 400 claro.
@@ -324,6 +331,26 @@ public class ClienteServiceImpl implements ClienteService {
         }
         cliente.setActivo(true);
         clienteRepository.save(cliente);
+    }
+
+    /**
+     * V15: quién puede crear clientes. Admin por flag {@code es_admin}
+     * (cubre SUPER_ADMIN y ADMINISTRADOR, resuelto contra la BD como
+     * el resto de guardas) o rol ABOGADO por nombre normalizado
+     * (mayúsculas, sin espacios extremos, igual que la autoridad
+     * {@code ROLE_} del JWT). Todo lo demás —SECRETARIA, CLIENTE,
+     * roles personalizados sin es_admin— es 403 fail-closed.
+     */
+    private void exigirPuedeCrearCliente() {
+        if (contextoSeguridad.esAdmin()) {
+            return;
+        }
+        String rol = contextoSeguridad.rolAutenticado();
+        if (rol != null && "ABOGADO".equals(rol.trim().toUpperCase(java.util.Locale.ROOT))) {
+            return;
+        }
+        throw new SecurityException(
+                "Solo un administrador o un abogado puede crear clientes.");
     }
 
     // =========================================================================

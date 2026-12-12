@@ -57,13 +57,21 @@ public interface NotificacionService {
      * 11-dic-2026; lo emite AlertaVencimientoService).
      */
     String TIPO_VENCIMIENTO_AGENDA = "VENCIMIENTO_AGENDA";
+    /**
+     * Asignación de apoyo (V15): una secretaria o abogado aprendiz apoya
+     * a un abogado; lo emite AsignacionApoyoService al crear/desactivar
+     * la asignación y al aplicar el acceso a casos. Sin caso asociado
+     * (idCaso null): el evento es de la asignación, no de un caso.
+     */
+    String TIPO_ASIGNACION_APOYO = "ASIGNACION_APOYO";
 
     /** Tipos aceptados por {@link #notificar}. Fuera de esta lista: 400. */
     Set<String> TIPOS_VALIDOS = Set.of(
             TIPO_DOCUMENTO_SUBIDO,
             TIPO_CAMBIO_ESTADO_CASO,
             TIPO_ASIGNACION_DISTRITO,
-            TIPO_VENCIMIENTO_AGENDA);
+            TIPO_VENCIMIENTO_AGENDA,
+            TIPO_ASIGNACION_APOYO);
 
     /** Longitud máxima del título (columna VARCHAR(200)). */
     int TITULO_MAXIMO = 200;

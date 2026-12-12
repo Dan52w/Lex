@@ -6,6 +6,7 @@ import com.example.lexcloud.service.ClienteService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,6 +22,12 @@ public class ClienteController {
     }
 
     // 1. Guardar un nuevo Cliente
+    // V15 (11-dic-2026): crear clientes es solo SUPER_ADMIN /
+    // ADMINISTRADOR / ABOGADO; la SECRETARIA recibe 403. Doble capa:
+    // este @PreAuthorize por nombre de rol y la guarda equivalente en
+    // ClienteServiceImpl.guardar (flag es_admin o rol ABOGADO), mismo
+    // criterio fail-closed que el resto de escrituras por rol.
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMINISTRADOR', 'ABOGADO')")
     @PostMapping
     public ResponseEntity<ClienteResponseDTO> guardar(@Valid @RequestBody ClienteRequestDTO request) {
         return new ResponseEntity<>(clienteService.guardar(request), HttpStatus.CREATED);

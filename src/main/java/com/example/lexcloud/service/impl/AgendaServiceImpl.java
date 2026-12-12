@@ -37,19 +37,22 @@ public class AgendaServiceImpl implements AgendaService {
     private final Agenda_Repository agendaRepository;
     private final AgendaMapper agendaMapper;
     private final ContextoSeguridad contextoSeguridad;
+    private final GuardaPermisosVinculo guardaPermisosVinculo;
 
     public AgendaServiceImpl(Caso_Repository casoRepository,
                              Abogado_Repository abogadoRepository,
                              TipoAgenda_Repository tipoAgendaRepository,
                              Agenda_Repository agendaRepository,
                              AgendaMapper agendaMapper,
-                             ContextoSeguridad contextoSeguridad) {
+                             ContextoSeguridad contextoSeguridad,
+                             GuardaPermisosVinculo guardaPermisosVinculo) {
         this.casoRepository = casoRepository;
         this.abogadoRepository = abogadoRepository;
         this.tipoAgendaRepository = tipoAgendaRepository;
         this.agendaRepository = agendaRepository;
         this.agendaMapper = agendaMapper;
         this.contextoSeguridad = contextoSeguridad;
+        this.guardaPermisosVinculo = guardaPermisosVinculo;
     }
 
     @Override
@@ -62,6 +65,9 @@ public class AgendaServiceImpl implements AgendaService {
 
         // M25: verificarAccesoACaso ya rechaza el caso raíz.
         contextoSeguridad.verificarAccesoACaso(request.idCaso());
+        // V15: crear agendas del caso exige puede_agendar, salvo admin o
+        // Principal autorizado.
+        guardaPermisosVinculo.exigirPuedeAgendar(request.idCaso());
         // A7: la fecha debe ser futura, también en el servicio (además del
         // @Future del DTO, que solo actúa si el controlador valida).
         validarFechaFutura(request.fechaExp());
@@ -255,6 +261,12 @@ public class AgendaServiceImpl implements AgendaService {
         }
         contextoSeguridad.verificarAccesoACaso(oldAgenda.getCaso().getId());
         contextoSeguridad.verificarAccesoACaso(request.idCaso());
+        // V15: editar exige puede_agendar en el caso de la agenda y,
+        // si se mueve, también en el caso destino.
+        guardaPermisosVinculo.exigirPuedeAgendar(oldAgenda.getCaso().getId());
+        if (!request.idCaso().equals(oldAgenda.getCaso().getId())) {
+            guardaPermisosVinculo.exigirPuedeAgendar(request.idCaso());
+        }
 
         Abogado nuevoAbogado = abogadoRepository.findById(request.idAbogado())
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
@@ -309,6 +321,8 @@ public class AgendaServiceImpl implements AgendaService {
             throw new EntityNotFoundException("Recurso no encontrado");
         }
         contextoSeguridad.verificarAccesoACaso(agenda.getCaso().getId());
+        // V15: desactivar es editar la agenda: misma guarda puede_agendar.
+        guardaPermisosVinculo.exigirPuedeAgendar(agenda.getCaso().getId());
         agenda.setActiva(false);
 
         agendaRepository.save(agenda);

@@ -2,11 +2,13 @@ package com.example.lexcloud.service.impl;
 
 import com.example.lexcloud.dto.mappers.VinculoCasoMapper;
 import com.example.lexcloud.dto.request.HistorialCambioRequestDTO;
+import com.example.lexcloud.dto.request.PermisosVinculoRequestDTO;
 import com.example.lexcloud.dto.request.VinculoCasoRequestDTO;
 import com.example.lexcloud.dto.response.VinculoCasoResponseDTO;
 import com.example.lexcloud.entidades.*;
 import com.example.lexcloud.repositorios.*;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.HistorialCambioService;
 import com.example.lexcloud.service.VinculoCasoService;
 import com.example.lexcloud.util.Paginacion;
@@ -39,6 +41,11 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
     private final VinculoCasoMapper vinculoCasoMapper;
     private final ContextoSeguridad contextoSeguridad;
     private final HistorialCambioService historialCambioService;
+    private final AuditoriaSeguridadService auditoriaService;
+
+    /** Acción de auditoría V15 (VARCHAR(60), fail-closed). */
+    private static final String ACCION_PERMISOS_VINCULO_ACTUALIZADOS =
+            "PERMISOS_VINCULO_ACTUALIZADOS";
 
     public VinculoCasoServiceImpl(VinculoCaso_Repository vinculoCasoRepository,
                                   Persona_Repository personaRepository,
@@ -48,7 +55,8 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
                                   Abogado_Repository abogadoRepository,
                                   VinculoCasoMapper vinculoCasoMapper,
                                   ContextoSeguridad contextoSeguridad,
-                                  HistorialCambioService historialCambioService) {
+                                  HistorialCambioService historialCambioService,
+                                  AuditoriaSeguridadService auditoriaService) {
         this.vinculoCasoRepository = vinculoCasoRepository;
         this.personaRepository = personaRepository;
         this.clienteRepository = clienteRepository;
@@ -58,6 +66,7 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
         this.vinculoCasoMapper = vinculoCasoMapper;
         this.contextoSeguridad = contextoSeguridad;
         this.historialCambioService = historialCambioService;
+        this.auditoriaService = auditoriaService;
     }
 
     @Override
@@ -407,6 +416,57 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
                 "Vínculo eliminado: vínculo " + id
                         + " (persona " + idPersonaVinculada
                         + ", caso " + idCaso + ").");
+    }
+
+    @Override
+    public VinculoCasoResponseDTO actualizarPermisos(Integer id,
+                                                     PermisosVinculoRequestDTO request) {
+        if (id == null) {
+            throw new IllegalArgumentException("Debe indicar el vínculo.");
+        }
+        if (request == null || request.puedeEditar() == null
+                || request.puedeDocumentos() == null || request.puedeAgendar() == null) {
+            throw new IllegalArgumentException(
+                    "Debe indicar puedeEditar, puedeDocumentos y puedeAgendar.");
+        }
+        Vinculo_Caso vc = vinculoCasoRepository.findById(id)
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        // Acceso al caso primero (404 neutro sin acceso / 403 CLIENTE) y
+        // después la guarda fina: admin de la firma del caso o Principal
+        // AUTORIZADO. Un admin de otra firma ya cayó en el 404 anterior.
+        contextoSeguridad.verificarAccesoACaso(vc.getCaso().getId());
+        exigirAdminOPrincipalAutorizado(vc.getCaso().getId());
+
+        vc.setPuedeEditar(request.puedeEditar());
+        vc.setPuedeDocumentos(request.puedeDocumentos());
+        vc.setPuedeAgendar(request.puedeAgendar());
+        Vinculo_Caso guardado = vinculoCasoRepository.save(vc);
+
+        String nombrePersona = vc.getPersonaFirma() != null
+                ? (vc.getPersonaFirma().getNombre() + " " + vc.getPersonaFirma().getApellido()).trim()
+                : "la persona vinculada";
+        // Historial visible + auditoría fail-closed, misma transacción
+        // que el cambio: si alguna falla, los permisos no cambian.
+        historialCambioService.registrarEnCaso(vc.getCaso(),
+                "Permisos de apoyo actualizados para " + nombrePersona
+                        + " (editar: " + siNo(request.puedeEditar())
+                        + ", documentos: " + siNo(request.puedeDocumentos())
+                        + ", agendar: " + siNo(request.puedeAgendar()) + ").");
+        auditoriaService.registrar(ACCION_PERMISOS_VINCULO_ACTUALIZADOS,
+                "VINCULO_CASO", guardado.getId(),
+                vc.getCaso().getFirma() != null ? vc.getCaso().getFirma().getId() : null,
+                "Permisos del vínculo " + guardado.getId()
+                        + " (persona " + (vc.getPersonaFirma() != null
+                                ? vc.getPersonaFirma().getId() : null)
+                        + ", caso " + vc.getCaso().getId() + "): puede_editar="
+                        + request.puedeEditar() + ", puede_documentos="
+                        + request.puedeDocumentos() + ", puede_agendar="
+                        + request.puedeAgendar() + ".");
+        return vinculoCasoMapper.toResponse(guardado);
+    }
+
+    private static String siNo(Boolean valor) {
+        return Boolean.TRUE.equals(valor) ? "sí" : "no";
     }
 
     @Override

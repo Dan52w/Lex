@@ -145,6 +145,18 @@ public class WebSecurityConfig {
                                 // bloquea: sin Bearer la petición sigue sin
                                 // autenticar y la decide esta regla).
                                 .requestMatchers(HttpMethod.GET, "/api/documentos/descargar").permitAll()
+                                // V15 — la descarga del documento temporal
+                                // de cliente (sin caso) se autentica con
+                                // su token reutilizable de 7 días (query
+                                // param), no con Bearer: el endpoint
+                                // valida el token y audita la descarga;
+                                // token vencido, eliminado o inexistente
+                                // es el mismo 404 neutro. Solo esta ruta
+                                // EXACTA es pública: el resto de
+                                // /api/clientes/** sigue exigiendo Bearer
+                                // (y el @PreAuthorize de personal de
+                                // firma en sus endpoints).
+                                .requestMatchers(HttpMethod.GET, "/api/clientes/documentos/descargar").permitAll()
                                 // Fase 3 — /health es público a propósito:
                                 // Render lo usa como healthCheckPath y
                                 // UptimeRobot como keep-alive (su plan

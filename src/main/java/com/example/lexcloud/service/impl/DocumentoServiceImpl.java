@@ -36,6 +36,7 @@ public class DocumentoServiceImpl implements DocumentoService {
     private final FileStorageService fileStorageService;
     private final ContextoSeguridad contextoSeguridad;
     private final HistorialCambioService historialCambioService;
+    private final GuardaPermisosVinculo guardaPermisosVinculo;
 
     public DocumentoServiceImpl(Documento_Repository documentoRepository,
                                 Caso_Repository casoRepository,
@@ -43,7 +44,8 @@ public class DocumentoServiceImpl implements DocumentoService {
                                 DocumentoMapper documentoMapper,
                                 FileStorageService fileStorageService,
                                 ContextoSeguridad contextoSeguridad,
-                                HistorialCambioService historialCambioService) {
+                                HistorialCambioService historialCambioService,
+                                GuardaPermisosVinculo guardaPermisosVinculo) {
         this.documentoRepository = documentoRepository;
         this.casoRepository = casoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
@@ -51,6 +53,7 @@ public class DocumentoServiceImpl implements DocumentoService {
         this.fileStorageService  = fileStorageService;
         this.contextoSeguridad = contextoSeguridad;
         this.historialCambioService = historialCambioService;
+        this.guardaPermisosVinculo = guardaPermisosVinculo;
     }
 
     @Override
@@ -77,6 +80,9 @@ public class DocumentoServiceImpl implements DocumentoService {
 
         // SVC-4: solo se suben documentos a casos a los que se tiene acceso.
         contextoSeguridad.verificarAccesoACaso(request.idCaso());
+        // V15: subir (y generar desde plantilla, que pasa por aquí)
+        // exige puede_documentos, salvo admin o Principal autorizado.
+        guardaPermisosVinculo.exigirPuedeDocumentos(request.idCaso());
 
         // 1. Mapeo inicial de los datos básicos del DTO a la Entidad
         Documento documento = documentoMapper.toEntity(request);
@@ -163,6 +169,9 @@ public class DocumentoServiceImpl implements DocumentoService {
 
         // 1b. Solo quien tiene acceso al caso puede borrar sus documentos.
         contextoSeguridad.verificarAccesoACaso(documento.getCaso().getId());
+        // V15: eliminar también exige puede_documentos (misma excepción
+        // admin/Principal que subir).
+        guardaPermisosVinculo.exigirPuedeDocumentos(documento.getCaso().getId());
 
         String rutaArchivo = documento.getDireccion();
         Caso casoDocumento = documento.getCaso();

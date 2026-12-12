@@ -1,5 +1,6 @@
 package com.example.lexcloud.service;
 
+import com.example.lexcloud.dto.request.PermisosVinculoRequestDTO;
 import com.example.lexcloud.dto.request.VinculoCasoRequestDTO;
 import com.example.lexcloud.dto.response.VinculoCasoResponseDTO;
 
@@ -23,6 +24,14 @@ public interface VinculoCasoService {
     void desautorizarAcceso(Integer idVinculoCaso);
     void rechazarAcceso(Integer idVinculoCaso);
     void eliminarVinculo(Integer id);
+
+    /**
+     * V15: actualiza los permisos de trabajo del vínculo
+     * (puedeEditar/puedeDocumentos/puedeAgendar). Solo admin de la firma
+     * del caso o Principal AUTORIZADO del caso. Auditoría fail-closed +
+     * historial visible del caso. Devuelve el vínculo actualizado.
+     */
+    VinculoCasoResponseDTO actualizarPermisos(Integer id, PermisosVinculoRequestDTO request);
 
     // Métodos de validación de seguridad
     boolean tieneAcceso(Integer idPersona, Integer idCaso);

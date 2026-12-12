@@ -42,4 +42,34 @@ public interface Persona_Repository extends JpaRepository<Persona, Integer> {
             "AND (p.idFirma = :firmaId OR a.firma.id = :firmaId) " +
             "ORDER BY p.id")
     List<Persona> findAdministradoresPorFirma(@Param("firmaId") Integer firmaId, Pageable pageable);
+
+    // Equipo completo de una firma (GET /api/equipo, V15): personal
+    // ACTIVO con rol ADMINISTRADOR, ABOGADO o SECRETARIA (comparación
+    // normalizada, como la autoridad ROLE_ del JWT), por firma
+    // efectiva (personas.id_firma o abogado activo de esa firma, mismo
+    // criterio que findByFirmaEfectiva). Se precargan rol, login y
+    // abogado con su firma (el DTO expone rol, correo, idAbogado,
+    // tarjeta e idFirma sin N+1). La persona del sistema queda fuera
+    // por su cc y porque su rol SISTEMA no está en la lista. H7:
+    // ORDER BY p.id.
+    @Query("SELECT DISTINCT p FROM Persona p " +
+            "JOIN FETCH p.rol LEFT JOIN FETCH p.login " +
+            "LEFT JOIN FETCH p.abogado a LEFT JOIN FETCH a.firma " +
+            "WHERE p.activo = true AND p.cc <> '0000000000' " +
+            "AND UPPER(TRIM(p.rol.nombre)) IN ('ADMINISTRADOR', 'ABOGADO', 'SECRETARIA') " +
+            "AND (p.idFirma = :firmaId " +
+            "OR (a.firma.id = :firmaId AND a.activo = true)) " +
+            "ORDER BY p.id")
+    List<Persona> findEquipoPorFirma(@Param("firmaId") Integer firmaId, Pageable pageable);
+
+    // Equipo de TODAS las firmas (GET /api/equipo sin idFirma, solo
+    // súper admin / admin bootstrap): misma consulta sin el filtro de
+    // firma; cada fila lleva su idFirma efectivo en el DTO.
+    @Query("SELECT DISTINCT p FROM Persona p " +
+            "JOIN FETCH p.rol LEFT JOIN FETCH p.login " +
+            "LEFT JOIN FETCH p.abogado a LEFT JOIN FETCH a.firma " +
+            "WHERE p.activo = true AND p.cc <> '0000000000' " +
+            "AND UPPER(TRIM(p.rol.nombre)) IN ('ADMINISTRADOR', 'ABOGADO', 'SECRETARIA') " +
+            "ORDER BY p.id")
+    List<Persona> findEquipoTodasLasFirmas(Pageable pageable);
 }

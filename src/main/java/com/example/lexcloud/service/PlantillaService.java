@@ -8,45 +8,58 @@ import java.util.List;
 
 /**
  * Plantillas de documento y generación de documentos desde un caso
- * (V13, 11-dic-2026).
+ * (V13; alcance personal y tipografía en V14, 11-dic-2026).
  *
- * <p>Alcance: plantilla global ({@code id_firma} NULL, visible para
- * todas las firmas, gestionada solo por el súper admin) o de una firma
- * (visible solo para ella, gestionada por su administrador). El
- * abogado lista y genera; el CLIENTE no entra (403, guarda G1).</p>
+ * <p>Alcances: global ({@code id_firma} e {@code id_persona} NULL,
+ * visible para todas las firmas, gestionada solo por el súper admin),
+ * de firma (visible solo para ella, gestionada por su administrador)
+ * y personal (visible y editable solo por su dueño; cualquier
+ * personal de firma puede tener las suyas). El CLIENTE no entra (403,
+ * guarda G1) y las personales de otro responden 404 neutro.</p>
  */
 public interface PlantillaService {
 
-    /** Globales + las de mi firma (súper admin: todas). Incluye inactivas. */
+    /** Globales + las de mi firma + mis personales (súper admin: todas). Incluye inactivas. */
     List<PlantillaResponseDTO> listar();
 
-    /** Una plantilla visible para mí; otra firma o inexistente: 404 neutro. */
+    /** Una plantilla visible para mí; ajena o inexistente: 404 neutro. */
     PlantillaResponseDTO buscarPorId(Integer id);
 
-    /** Crear (solo admin; el alcance lo decide el rol, ver DTO). */
+    /**
+     * Crear en el alcance pedido en el DTO, validado contra el rol
+     * (GLOBAL solo súper admin, FIRMA administrador, PERSONAL
+     * cualquier personal de firma y siempre propia; alcance no
+     * permitido = 403). Tipografía de lista blanca, tamaño 9-16.
+     */
     PlantillaResponseDTO crear(PlantillaRequestDTO request);
 
-    /** Actualizar (solo admin con alcance sobre la plantilla). */
+    /**
+     * Actualizar una plantilla que gestiono (personal: su dueño; de
+     * firma: su administrador; global: súper admin). El alcance no se
+     * mueve al editar (400 si lo intentan).
+     */
     PlantillaResponseDTO actualizar(Integer id, PlantillaRequestDTO request);
 
-    /** Desactivación lógica (solo admin con alcance). */
+    /** Desactivación lógica (mismo alcance de gestión que editar). */
     void desactivar(Integer id);
 
     /**
-     * Duplica una plantilla visible (global o de la propia firma) como
-     * plantilla editable de la firma del administrador, con nombre
-     * «&lt;nombre&gt; (copia)» (sufijo numérico si choca), activa y con la
-     * descripción heredada. Solo ADMINISTRADOR (y SUPER_ADMIN, que al no
-     * tener firma copia en el mismo alcance del original); ABOGADO y
-     * CLIENTE reciben 403 y una plantilla no visible, 404 neutro. Así el
-     * admin de cada firma puede ajustar una global sin tocar la global.
+     * Duplica una plantilla visible al alcance destino pedido
+     * ({@code alcanceSolicitado} GLOBAL/FIRMA/PERSONAL o null para el
+     * defecto según rol: administrador → su firma, abogado/secretaría
+     * → personal propia, súper admin → el mismo alcance del original),
+     * con nombre «&lt;nombre&gt; (copia)» (sufijo numérico si choca en
+     * el destino), activa, descripción y tipografía heredadas. Una
+     * plantilla no visible (otra firma, personal de otro) da 404
+     * neutro y un destino no permitido para el rol, 403.
      */
-    PlantillaResponseDTO duplicar(Integer id);
+    PlantillaResponseDTO duplicar(Integer id, String alcanceSolicitado);
 
     /**
      * Genera el .docx de la plantilla relleno con los datos del caso,
      * lo guarda como documento del caso y devuelve su registro para
-     * mostrarlo y descargarlo por la vía existente.
+     * mostrarlo y descargarlo por la vía existente. La plantilla debe
+     * ser global, de la firma del caso o personal de quien genera.
      */
     DocumentoResponseDTO generarDocumento(Integer idCaso, Integer idPlantilla);
 }

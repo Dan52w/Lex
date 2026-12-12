@@ -9,10 +9,13 @@ import org.hibernate.annotations.ColumnDefault;
 import java.time.LocalDateTime;
 
 /**
- * Plantilla de documento con variables {@code {{...}}} (V13,
- * 11-dic-2026). {@code idFirma} NULL = plantilla global, visible para
- * todas las firmas y gestionada solo por el súper admin; con firma =
- * plantilla propia de esa firma. FK plano (Integer), mismo patrón que
+ * Plantilla de documento con variables {@code {{...}}} (V13, alcance
+ * personal y tipografía en V14; 11-dic-2026). Alcances: global
+ * ({@code idFirma} e {@code idPersona} NULL, visible para todas las
+ * firmas, gestionada solo por el súper admin), de firma
+ * ({@code idFirma} dado, {@code idPersona} NULL) y personal
+ * ({@code idPersona} dado, {@code idFirma} NULL: solo su dueño la ve,
+ * la edita y genera con ella). FK planos (Integer), mismo patrón que
  * {@code Persona.idFirma} y {@code Notificacion}: el código trabaja con
  * ids y la integridad la impone la base de datos.
  */
@@ -38,9 +41,26 @@ public class PlantillaDocumento {
     @Column(name = "contenido", nullable = false, columnDefinition = "TEXT")
     private String contenido;
 
-    /** Firma dueña; NULL = plantilla global. */
+    /** Firma dueña; NULL en globales y personales. */
     @Column(name = "id_firma")
     private Integer idFirma;
+
+    /** Persona dueña (alcance personal); NULL en globales y de firma. */
+    @Column(name = "id_persona")
+    private Integer idPersona;
+
+    /** Tipografía del .docx generado (lista blanca en el servicio). */
+    @NotBlank
+    @Size(max = 60)
+    @ColumnDefault("'Calibri'")
+    @Column(name = "fuente", nullable = false, length = 60)
+    private String fuente = "Calibri";
+
+    /** Tamaño del cuerpo en puntos (9-16; el título va a +2). */
+    @NotNull
+    @ColumnDefault("11")
+    @Column(name = "tamano_fuente", nullable = false)
+    private Integer tamanoFuente = 11;
 
     @NotNull
     @ColumnDefault("true")
@@ -105,6 +125,30 @@ public class PlantillaDocumento {
 
     public void setIdFirma(Integer idFirma) {
         this.idFirma = idFirma;
+    }
+
+    public Integer getIdPersona() {
+        return idPersona;
+    }
+
+    public void setIdPersona(Integer idPersona) {
+        this.idPersona = idPersona;
+    }
+
+    public String getFuente() {
+        return fuente;
+    }
+
+    public void setFuente(String fuente) {
+        this.fuente = fuente;
+    }
+
+    public Integer getTamanoFuente() {
+        return tamanoFuente;
+    }
+
+    public void setTamanoFuente(Integer tamanoFuente) {
+        this.tamanoFuente = tamanoFuente;
     }
 
     public Boolean getActivo() {

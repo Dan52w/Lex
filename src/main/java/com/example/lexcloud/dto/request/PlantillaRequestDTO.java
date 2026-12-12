@@ -4,12 +4,22 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
- * Crear/actualizar una plantilla de documento (V13).
+ * Crear/actualizar una plantilla de documento (V13; alcance personal
+ * y tipografía en V14).
  *
- * <p>{@code idFirma} solo lo decide el súper admin (null = plantilla
- * global; con valor = de esa firma). Un administrador de firma siempre
- * crea/edita en SU firma: si manda otra, el servicio responde 403, y
- * si manda null se entiende su propia firma, nunca una global.</p>
+ * <p>{@code alcance} decide dónde queda la plantilla y el servicio lo
+ * valida contra el rol (pedir uno no permitido = 403):
+ * {@code GLOBAL} solo súper admin, {@code FIRMA} administrador (la
+ * suya; el súper admin indica cuál en {@code idFirma}) y
+ * {@code PERSONAL} cualquier personal de firma, siempre propia. Si
+ * {@code alcance} viene null se aplica el defecto histórico: admin →
+ * su firma, súper admin → global o la firma indicada en
+ * {@code idFirma}, abogado/secretaría → personal. Al editar, el
+ * alcance no se mueve: mandar otro distinto del actual = 400.</p>
+ *
+ * <p>{@code fuente} y {@code tamanoFuente} son la tipografía del
+ * .docx generado: lista blanca y rango 9-16 validados en el servicio
+ * (fuera = 400). Null = Calibri 11 al crear, conservar al editar.</p>
  */
 public record PlantillaRequestDTO(
         @NotBlank(message = "El nombre de la plantilla es obligatorio")
@@ -21,5 +31,9 @@ public record PlantillaRequestDTO(
         @Size(max = 100_000, message = "El contenido es demasiado largo")
         String contenido,
         Integer idFirma,
-        Boolean activo) {
+        Boolean activo,
+        String alcance,
+        @Size(max = 60, message = "La fuente no debe superar los 60 caracteres")
+        String fuente,
+        Integer tamanoFuente) {
 }

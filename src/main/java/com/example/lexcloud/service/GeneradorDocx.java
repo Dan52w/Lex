@@ -17,8 +17,10 @@ import java.math.BigInteger;
  * dependencia; no se añade ninguna).
  *
  * <p>Formato sobrio de documento jurídico: título de la plantilla en
- * negrita y centrado, cuerpo justificado en Calibri 11 con
- * interlineado 1.15, márgenes de 2,5 cm. Cada salto de línea del
+ * negrita y centrado, cuerpo justificado con interlineado 1.15 y
+ * márgenes de 2,5 cm. La tipografía la elige la plantilla (V14,
+ * lista blanca validada en el servicio; Calibri 11 por defecto y el
+ * título a +2 puntos sobre el cuerpo). Cada salto de línea del
  * contenido es un párrafo; las líneas en blanco se conservan como
  * separación (máximo una seguida, para que una plantilla con huecos
  * grandes no genere páginas vacías). El abogado lo descarga y lo
@@ -29,20 +31,32 @@ public final class GeneradorDocx {
     private GeneradorDocx() {
     }
 
-    private static final String FUENTE = "Calibri";
-    private static final double TAMANO_TITULO = 14;
-    private static final double TAMANO_CUERPO = 11;
+    private static final String FUENTE_DEFECTO = "Calibri";
+    private static final double TAMANO_DEFECTO = 11;
     /** 2,5 cm en twips (1 cm ≈ 567 twips). */
     private static final long MARGEN_TWIPS = 1418;
+
+    /** Con la tipografía de siempre (Calibri 11). */
+    public static byte[] generar(String titulo, String contenido) {
+        return generar(titulo, contenido, FUENTE_DEFECTO, (int) TAMANO_DEFECTO);
+    }
 
     /**
      * @param titulo    nombre de la plantilla (encabezado del documento)
      * @param contenido texto ya renderizado (variables reemplazadas)
+     * @param fuente    tipografía ya validada contra la lista blanca
+     *                  del servicio (null/blanco = Calibri)
+     * @param tamano    tamaño del cuerpo en puntos, 9-16 ya validado
+     *                  (null = 11); el título va en negrita a +2
      * @return bytes del .docx
      * @throws IllegalStateException si POI no puede escribir el archivo
      *                               (no debería pasar con texto plano)
      */
-    public static byte[] generar(String titulo, String contenido) {
+    public static byte[] generar(String titulo, String contenido,
+                                 String fuente, Integer tamano) {
+        String fuenteFinal = fuente == null || fuente.isBlank()
+                ? FUENTE_DEFECTO : fuente.trim();
+        double tamanoCuerpo = tamano == null ? TAMANO_DEFECTO : tamano;
         try (XWPFDocument documento = new XWPFDocument();
              ByteArrayOutputStream salida = new ByteArrayOutputStream()) {
             aplicarMargenes(documento);
@@ -54,8 +68,8 @@ public final class GeneradorDocx {
                 XWPFRun run = encabezado.createRun();
                 run.setText(titulo.trim());
                 run.setBold(true);
-                run.setFontFamily(FUENTE);
-                run.setFontSize(TAMANO_TITULO);
+                run.setFontFamily(fuenteFinal);
+                run.setFontSize(tamanoCuerpo + 2);
             }
 
             String texto = contenido == null ? "" : contenido.replace("\r\n", "\n");
@@ -77,8 +91,8 @@ public final class GeneradorDocx {
                 parrafo.setSpacingAfter(120);
                 XWPFRun run = parrafo.createRun();
                 run.setText(linea.trim());
-                run.setFontFamily(FUENTE);
-                run.setFontSize(TAMANO_CUERPO);
+                run.setFontFamily(fuenteFinal);
+                run.setFontSize(tamanoCuerpo);
             }
 
             documento.write(salida);

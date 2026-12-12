@@ -46,26 +46,34 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Plantillas de documento (V13). Reglas de alcance, en el mismo modelo
- * de tres niveles de {@link ContextoSeguridad}:
+ * Plantillas de documento (V13; personales y tipografía en V14).
+ * Reglas de alcance, en el mismo modelo de niveles de
+ * {@link ContextoSeguridad}:
  *
  * <ul>
- *   <li>SUPER_ADMIN: ve y gestiona todas; crea globales (idFirma null)
- *       o de cualquier firma.</li>
- *   <li>ADMINISTRADOR con firma: ve globales + las de su firma; crea y
- *       gestiona solo las de su firma (nunca globales ni de otra firma:
- *       al crear, idFirma null se entiende su firma).</li>
+ *   <li>SUPER_ADMIN: ve y gestiona todas; crea globales, de cualquier
+ *       firma o personales propias.</li>
+ *   <li>ADMINISTRADOR con firma: ve globales + las de su firma + sus
+ *       personales; crea de su firma o personales propias y gestiona
+ *       esas (nunca globales ni de otra firma).</li>
  *   <li>Admin bootstrap sin firma (legado): como el súper admin, igual
  *       que en {@code verificarMismaFirma}.</li>
- *   <li>ABOGADO y demás personal: lista y genera; no crea ni edita.</li>
+ *   <li>ABOGADO y demás personal (secretaría): ve globales + las de su
+ *       firma + sus personales; crea y gestiona SOLO sus personales.</li>
  *   <li>CLIENTE: 403 siempre ({@code exigirPersonalDeFirma}, G1).</li>
- *   <li>Plantilla de otra firma: 404 neutro, indistinguible de
- *       inexistente, como el resto de recursos por firma.</li>
+ *   <li>Plantilla de otra firma o personal de otro: 404 neutro,
+ *       indistinguible de inexistente, como el resto de recursos por
+ *       firma. Pedir un alcance no permitido para el rol al crear o
+ *       duplicar: 403.</li>
  * </ul>
  *
+ * <p>Tipografía (V14): fuente de lista blanca y tamaño 9-16, validados
+ * aquí (fuera = 400); el .docx generado los aplica al título (+2) y
+ * al cuerpo.</p>
+ *
  * <p>Generación: acceso al caso con la misma guarda que documentos,
- * plantilla activa y visible para la firma DEL CASO (global o de esa
- * firma), .docx con POI guardado vía {@link FileStorageService} y
+ * plantilla activa global, de la firma DEL CASO o personal de quien
+ * genera, .docx con POI guardado vía {@link FileStorageService} y
  * registrado con {@link DocumentoService#guardar} para reutilizar sus
  * validaciones. Auditoría DOCUMENTO_GENERADO fail-closed en la misma
  * transacción que el registro; si algo revierte, el archivo subido se
@@ -85,6 +93,15 @@ public class PlantillaServiceImpl implements PlantillaService {
             DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM 'de' yyyy", LOCALE_ES_CO);
     private static final DateTimeFormatter FECHA_CORTA =
             DateTimeFormatter.ofPattern("dd/MM/yyyy", LOCALE_ES_CO);
+    /** Fuentes permitidas en el .docx (escritos jurídicos habituales). */
+    static final List<String> FUENTES_PERMITIDAS = List.of(
+            "Calibri", "Arial", "Times New Roman", "Garamond",
+            "Georgia", "Courier New", "Verdana", "Tahoma");
+    private static final String FUENTE_DEFECTO = "Calibri";
+    private static final int TAMANO_MINIMO = 9;
+    private static final int TAMANO_MAXIMO = 16;
+    private static final int TAMANO_DEFECTO = 11;
+
     private static final String CONTENT_TYPE_DOCX =
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -138,10 +155,11 @@ public class PlantillaServiceImpl implements PlantillaService {
         if (esGlobal()) {
             plantillas = plantillaRepository.findTodasOrdenadas();
         } else {
+            Integer yo = contextoSeguridad.idPersonaAutenticada();
             Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
             plantillas = firma.isPresent()
-                    ? plantillaRepository.findVisiblesParaFirma(firma.get())
-                    : plantillaRepository.findByIdFirmaIsNullOrderByNombreAsc();
+                    ? plantillaRepository.findVisiblesParaFirmaYPersona(firma.get(), yo)
+                    : plantillaRepository.findGlobalesYPersonales(yo);
         }
         return plantillas.stream().map(this::aResponse).toList();
     }
@@ -153,33 +171,35 @@ public class PlantillaServiceImpl implements PlantillaService {
     }
 
     // =========================================================================
-    // Escritura (solo admin, con alcance)
+    // Escritura (alcance validado contra el rol)
     // =========================================================================
 
     @Override
     @Transactional
     public PlantillaResponseDTO crear(PlantillaRequestDTO request) {
         contextoSeguridad.exigirPersonalDeFirma();
-        exigirAdmin();
         Validaciones.requerirNoNulo(request, "request");
         String nombre = Validaciones.requerirNoBlank(request.nombre(), "nombre").trim();
         String contenido = Validaciones.requerirNoBlank(request.contenido(), "contenido");
 
-        Integer idFirma = resolverAlcanceCreacion(request.idFirma());
-        exigirNombreLibre(nombre, idFirma, null);
+        Alcance destino = resolverAlcanceCreacion(request.alcance(), request.idFirma());
+        exigirNombreLibre(nombre, destino, null);
 
         PlantillaDocumento plantilla = new PlantillaDocumento();
         plantilla.setNombre(nombre);
         plantilla.setDescripcion(textoONulo(request.descripcion()));
         plantilla.setContenido(contenido);
-        plantilla.setIdFirma(idFirma);
+        plantilla.setIdFirma(destino.idFirma());
+        plantilla.setIdPersona(destino.idPersona());
+        plantilla.setFuente(validarFuente(request.fuente(), FUENTE_DEFECTO));
+        plantilla.setTamanoFuente(validarTamano(request.tamanoFuente(), TAMANO_DEFECTO));
         plantilla.setActivo(request.activo() == null || request.activo());
         PlantillaDocumento guardada = plantillaRepository.save(plantilla);
 
         auditoriaService.registrar(AuditoriaSeguridadService.ACCION_PLANTILLA_CREADA,
-                "PLANTILLA", guardada.getId(), idFirma,
+                "PLANTILLA", guardada.getId(), destino.idFirma(),
                 "Plantilla creada: " + guardada.getNombre()
-                        + (idFirma == null ? " (global)" : " (firma " + idFirma + ")"));
+                        + " (" + destino.descripcion() + ")");
         return aResponse(guardada);
     }
 
@@ -187,26 +207,35 @@ public class PlantillaServiceImpl implements PlantillaService {
     @Transactional
     public PlantillaResponseDTO actualizar(Integer id, PlantillaRequestDTO request) {
         contextoSeguridad.exigirPersonalDeFirma();
-        exigirAdmin();
         Validaciones.requerirNoNulo(request, "request");
         String nombre = Validaciones.requerirNoBlank(request.nombre(), "nombre").trim();
         String contenido = Validaciones.requerirNoBlank(request.contenido(), "contenido");
 
         PlantillaDocumento plantilla = cargarGestionable(id);
-        // El alcance no se mueve al editar: una plantilla de firma no se
-        // vuelve global ni cambia de firma por esta vía (crear otra en
-        // el alcance destino y desactivar esta). Si el DTO trae un
+        // El alcance no se mueve al editar: una personal no se vuelve de
+        // firma ni una de firma global por esta vía (duplicar al alcance
+        // destino y desactivar esta). Si el DTO trae un alcance o un
         // idFirma distinto del actual, se rechaza en vez de ignorarlo
         // en silencio.
+        Alcance actual = alcanceDe(plantilla);
+        String alcancePedido = normalizarAlcance(request.alcance());
+        if (alcancePedido != null && !alcancePedido.equals(actual.tipo())) {
+            throw new IllegalArgumentException(
+                    "El alcance de una plantilla no se puede cambiar al editarla.");
+        }
         if (request.idFirma() != null && !request.idFirma().equals(plantilla.getIdFirma())) {
             throw new IllegalArgumentException(
                     "El alcance de una plantilla no se puede cambiar al editarla.");
         }
-        exigirNombreLibre(nombre, plantilla.getIdFirma(), plantilla.getId());
+        exigirNombreLibre(nombre, actual, plantilla.getId());
 
         plantilla.setNombre(nombre);
         plantilla.setDescripcion(textoONulo(request.descripcion()));
         plantilla.setContenido(contenido);
+        plantilla.setFuente(validarFuente(request.fuente(),
+                plantilla.getFuente() == null ? FUENTE_DEFECTO : plantilla.getFuente()));
+        plantilla.setTamanoFuente(validarTamano(request.tamanoFuente(),
+                plantilla.getTamanoFuente() == null ? TAMANO_DEFECTO : plantilla.getTamanoFuente()));
         if (request.activo() != null) {
             plantilla.setActivo(request.activo());
         }
@@ -214,7 +243,8 @@ public class PlantillaServiceImpl implements PlantillaService {
 
         auditoriaService.registrar(AuditoriaSeguridadService.ACCION_PLANTILLA_ACTUALIZADA,
                 "PLANTILLA", guardada.getId(), guardada.getIdFirma(),
-                "Plantilla actualizada: " + guardada.getNombre());
+                "Plantilla actualizada: " + guardada.getNombre()
+                        + " (" + actual.descripcion() + ")");
         return aResponse(guardada);
     }
 
@@ -222,7 +252,6 @@ public class PlantillaServiceImpl implements PlantillaService {
     @Transactional
     public void desactivar(Integer id) {
         contextoSeguridad.exigirPersonalDeFirma();
-        exigirAdmin();
         PlantillaDocumento plantilla = cargarGestionable(id);
         if (!Boolean.TRUE.equals(plantilla.getActivo())) {
             return; // ya inactiva: idempotente, sin auditoría duplicada
@@ -231,39 +260,38 @@ public class PlantillaServiceImpl implements PlantillaService {
         plantillaRepository.save(plantilla);
         auditoriaService.registrar(AuditoriaSeguridadService.ACCION_PLANTILLA_DESACTIVADA,
                 "PLANTILLA", plantilla.getId(), plantilla.getIdFirma(),
-                "Plantilla desactivada: " + plantilla.getNombre());
+                "Plantilla desactivada: " + plantilla.getNombre()
+                        + " (" + alcanceDe(plantilla).descripcion() + ")");
     }
 
 
     @Override
     @Transactional
-    public PlantillaResponseDTO duplicar(Integer id) {
+    public PlantillaResponseDTO duplicar(Integer id, String alcanceSolicitado) {
         contextoSeguridad.exigirPersonalDeFirma();
-        exigirAdmin();
-        // Visible para mí (global o de mi firma; súper admin: cualquiera).
-        // Otra firma o inexistente: 404 neutro, como la lectura.
+        // Visible para mí (global, de mi firma o personal propia; súper
+        // admin: cualquiera). Otra firma o personal de otro: 404
+        // neutro, como la lectura.
         PlantillaDocumento origen = cargarVisible(id);
-
-        // Destino: la firma del administrador. El súper admin (y el
-        // bootstrap) no tienen firma propia: la copia queda en el mismo
-        // alcance del original (global -> global, firma -> esa firma).
-        Integer idFirmaDestino = esGlobal()
-                ? origen.getIdFirma()
-                : contextoSeguridad.idFirmaAutenticadaRequerida();
+        Alcance destino = resolverAlcanceDuplicado(origen, alcanceSolicitado);
 
         PlantillaDocumento copia = new PlantillaDocumento();
-        copia.setNombre(nombreCopiaLibre(origen.getNombre(), idFirmaDestino));
+        copia.setNombre(nombreCopiaLibre(origen.getNombre(), destino));
         copia.setDescripcion(origen.getDescripcion());
         copia.setContenido(origen.getContenido());
-        copia.setIdFirma(idFirmaDestino);
+        copia.setIdFirma(destino.idFirma());
+        copia.setIdPersona(destino.idPersona());
+        copia.setFuente(origen.getFuente() == null ? FUENTE_DEFECTO : origen.getFuente());
+        copia.setTamanoFuente(origen.getTamanoFuente() == null
+                ? TAMANO_DEFECTO : origen.getTamanoFuente());
         copia.setActivo(true);
         PlantillaDocumento guardada = plantillaRepository.save(copia);
 
         auditoriaService.registrar(AuditoriaSeguridadService.ACCION_PLANTILLA_CREADA,
-                "PLANTILLA", guardada.getId(), idFirmaDestino,
+                "PLANTILLA", guardada.getId(), destino.idFirma(),
                 "Plantilla duplicada desde «" + origen.getNombre() + "» (id "
                         + origen.getId() + ") como «" + guardada.getNombre() + "»"
-                        + (idFirmaDestino == null ? " (global)" : " (firma " + idFirmaDestino + ")"));
+                        + " (" + destino.descripcion() + ")");
         return aResponse(guardada);
     }
 
@@ -274,14 +302,15 @@ public class PlantillaServiceImpl implements PlantillaService {
      * mayúsculas); el nombre se recorta para no superar los 150 caracteres
      * de la columna.
      */
-    private String nombreCopiaLibre(String nombreOrigen, Integer idFirmaDestino) {
+    private String nombreCopiaLibre(String nombreOrigen, Alcance destino) {
         String base = nombreOrigen == null ? "Plantilla" : nombreOrigen.trim();
         for (int intento = 1; intento <= 100; intento++) {
             String sufijo = intento == 1 ? " (copia)" : " (copia " + intento + ")";
             String candidato = base.length() + sufijo.length() > 150
                     ? base.substring(0, 150 - sufijo.length()).trim() + sufijo
                     : base + sufijo;
-            if (plantillaRepository.contarDuplicadas(candidato, idFirmaDestino, null) == 0) {
+            if (plantillaRepository.contarDuplicadas(
+                    candidato, destino.idFirma(), destino.idPersona(), null) == 0) {
                 return candidato;
             }
         }
@@ -312,14 +341,20 @@ public class PlantillaServiceImpl implements PlantillaService {
             throw new IllegalStateException("El caso no tiene una firma válida para guardar el documento.");
         }
 
+        // Global, de la firma del caso o personal de quien genera; la
+        // personal de otro y la de otra firma dan el mismo 404 neutro.
+        Integer yo = contextoSeguridad.idPersonaAutenticada();
         PlantillaDocumento plantilla = plantillaRepository.findById(idPlantilla)
                 .filter(p -> Boolean.TRUE.equals(p.getActivo()))
-                .filter(p -> p.getIdFirma() == null || p.getIdFirma().equals(firma.getId()))
+                .filter(p -> (p.getIdFirma() == null && p.getIdPersona() == null)
+                        || (p.getIdPersona() == null && firma.getId().equals(p.getIdFirma()))
+                        || yo.equals(p.getIdPersona()))
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
 
         String texto = RenderizadorPlantilla.renderizar(
                 plantilla.getContenido(), variablesDelCaso(caso));
-        byte[] docx = GeneradorDocx.generar(plantilla.getNombre(), texto);
+        byte[] docx = GeneradorDocx.generar(plantilla.getNombre(), texto,
+                plantilla.getFuente(), plantilla.getTamanoFuente());
 
         LocalDate hoy = LocalDate.now(ZONA_COLOMBIA);
         String nombreDocumento = plantilla.getNombre()
@@ -534,6 +569,27 @@ public class PlantillaServiceImpl implements PlantillaService {
     // Alcance y guardas
     // =========================================================================
 
+    /** Alcance destino/actual de una plantilla (V14). */
+    private record Alcance(String tipo, Integer idFirma, Integer idPersona) {
+        String descripcion() {
+            return switch (tipo) {
+                case "GLOBAL" -> "global";
+                case "FIRMA" -> "firma " + idFirma;
+                default -> "personal de la persona " + idPersona;
+            };
+        }
+    }
+
+    private static Alcance alcanceDe(PlantillaDocumento plantilla) {
+        if (plantilla.getIdPersona() != null) {
+            return new Alcance("PERSONAL", null, plantilla.getIdPersona());
+        }
+        if (plantilla.getIdFirma() != null) {
+            return new Alcance("FIRMA", plantilla.getIdFirma(), null);
+        }
+        return new Alcance("GLOBAL", null, null);
+    }
+
     /** Súper admin o admin bootstrap sin firma: alcance global. */
     private boolean esGlobal() {
         return contextoSeguridad.esSuperAdmin()
@@ -541,22 +597,77 @@ public class PlantillaServiceImpl implements PlantillaService {
                         && contextoSeguridad.idFirmaAutenticada().isEmpty());
     }
 
-    private void exigirAdmin() {
-        if (!contextoSeguridad.esAdmin()) {
-            throw new SecurityException("Solo un administrador puede gestionar plantillas.");
+    /** Alcance pedido normalizado; null si no se pidió, 400 si no existe. */
+    private static String normalizarAlcance(String alcance) {
+        if (alcance == null || alcance.isBlank()) {
+            return null;
         }
+        String normalizado = alcance.trim().toUpperCase(Locale.ROOT);
+        if (!normalizado.equals("GLOBAL") && !normalizado.equals("FIRMA")
+                && !normalizado.equals("PERSONAL")) {
+            throw new IllegalArgumentException(
+                    "El alcance debe ser GLOBAL, FIRMA o PERSONAL.");
+        }
+        return normalizado;
     }
 
     /**
-     * Alcance destino al crear. Global: el idFirma del DTO (null =
-     * global; con valor, la firma debe existir y no ser la del
-     * sistema). Admin de firma: siempre su firma; pedir otra es 403 y
-     * pedir null NO crea una global.
+     * Alcance destino al crear, validado contra el rol. Sin alcance
+     * pedido se aplica el defecto histórico (admin → su firma, súper
+     * admin → global o la firma de {@code idFirmaSolicitada}, demás
+     * personal → personal propia). Pedir GLOBAL sin ser súper admin o
+     * FIRMA sin ser administrador es 403; combinaciones incoherentes
+     * (p. ej. PERSONAL con idFirma) son 400.
      */
-    private Integer resolverAlcanceCreacion(Integer idFirmaSolicitada) {
+    private Alcance resolverAlcanceCreacion(String alcanceSolicitado,
+                                            Integer idFirmaSolicitada) {
+        String alcance = normalizarAlcance(alcanceSolicitado);
+        if (alcance == null) {
+            alcance = esGlobal()
+                    ? (idFirmaSolicitada == null ? "GLOBAL" : "FIRMA")
+                    : contextoSeguridad.esAdmin() ? "FIRMA" : "PERSONAL";
+        }
+        return switch (alcance) {
+            case "PERSONAL" -> {
+                if (idFirmaSolicitada != null) {
+                    throw new IllegalArgumentException(
+                            "Una plantilla personal no lleva firma.");
+                }
+                yield new Alcance("PERSONAL", null,
+                        contextoSeguridad.idPersonaAutenticada());
+            }
+            case "GLOBAL" -> {
+                if (!esGlobal()) {
+                    throw new SecurityException(
+                            "Solo el súper administrador crea plantillas globales.");
+                }
+                if (idFirmaSolicitada != null) {
+                    throw new IllegalArgumentException(
+                            "Una plantilla global no lleva firma.");
+                }
+                yield new Alcance("GLOBAL", null, null);
+            }
+            default -> { // FIRMA
+                if (!contextoSeguridad.esAdmin()) {
+                    throw new SecurityException(
+                            "Solo un administrador crea plantillas de la firma.");
+                }
+                yield new Alcance("FIRMA", resolverFirmaDestino(idFirmaSolicitada), null);
+            }
+        };
+    }
+
+    /**
+     * Firma destino de una plantilla de firma. Global (súper admin /
+     * bootstrap): la indicada en el DTO, que debe existir y no ser la
+     * del sistema; sin indicar, 400. Admin de firma: siempre la suya;
+     * pedir otra es 403 y no pedir ninguna NO crea una global.
+     */
+    private Integer resolverFirmaDestino(Integer idFirmaSolicitada) {
         if (esGlobal()) {
             if (idFirmaSolicitada == null) {
-                return null;
+                throw new IllegalArgumentException(
+                        "Debe indicar la firma de la plantilla.");
             }
             Firma firma = firmaRepository.findById(idFirmaSolicitada)
                     .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
@@ -572,12 +683,65 @@ public class PlantillaServiceImpl implements PlantillaService {
         return propia;
     }
 
+    /**
+     * Alcance destino al duplicar. Sin pedido: administrador → su
+     * firma, demás personal → personal propia, súper admin/bootstrap →
+     * el mismo alcance del original (si era personal de otro, la copia
+     * queda personal del súper admin, nunca del dueño original). Con
+     * pedido se valida igual que al crear; duplicar a FIRMA siendo
+     * súper admin conserva la firma del original si era de firma, y
+     * desde una global o personal es 400 (esta vía no indica firma).
+     */
+    private Alcance resolverAlcanceDuplicado(PlantillaDocumento origen,
+                                             String alcanceSolicitado) {
+        String alcance = normalizarAlcance(alcanceSolicitado);
+        if (alcance == null) {
+            if (esGlobal()) {
+                Alcance original = alcanceDe(origen);
+                return "PERSONAL".equals(original.tipo())
+                        ? new Alcance("PERSONAL", null,
+                                contextoSeguridad.idPersonaAutenticada())
+                        : original;
+            }
+            alcance = contextoSeguridad.esAdmin() ? "FIRMA" : "PERSONAL";
+        }
+        return switch (alcance) {
+            case "PERSONAL" -> new Alcance("PERSONAL", null,
+                    contextoSeguridad.idPersonaAutenticada());
+            case "GLOBAL" -> {
+                if (!esGlobal()) {
+                    throw new SecurityException(
+                            "Solo el súper administrador crea plantillas globales.");
+                }
+                yield new Alcance("GLOBAL", null, null);
+            }
+            default -> { // FIRMA
+                if (!contextoSeguridad.esAdmin()) {
+                    throw new SecurityException(
+                            "Solo un administrador crea plantillas de la firma.");
+                }
+                yield new Alcance("FIRMA",
+                        resolverFirmaDestino(esGlobal() ? origen.getIdFirma() : null),
+                        null);
+            }
+        };
+    }
+
     /** Plantilla visible para mí (lectura); si no, 404 neutro. */
     private PlantillaDocumento cargarVisible(Integer id) {
         Validaciones.requerirId(id, "id");
         PlantillaDocumento plantilla = plantillaRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
-        if (esGlobal() || plantilla.getIdFirma() == null) {
+        if (esGlobal()) {
+            return plantilla;
+        }
+        if (plantilla.getIdPersona() != null) {
+            if (plantilla.getIdPersona().equals(contextoSeguridad.idPersonaAutenticada())) {
+                return plantilla;
+            }
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        if (plantilla.getIdFirma() == null) {
             return plantilla;
         }
         Optional<Integer> firma = contextoSeguridad.idFirmaAutenticada();
@@ -588,27 +752,68 @@ public class PlantillaServiceImpl implements PlantillaService {
     }
 
     /**
-     * Plantilla que puedo gestionar (editar/desactivar): global solo
-     * para alcance global; de firma, solo su administrador. Fuera de
-     * alcance: 404 neutro, como si no existiera.
+     * Plantilla que puedo gestionar (editar/desactivar): personal solo
+     * su dueño, de firma solo su administrador, global solo alcance
+     * global. Fuera de alcance: 404 neutro, como si no existiera
+     * (también cuando es visible pero no gestionable, p. ej. un
+     * abogado ante la plantilla de su firma).
      */
     private PlantillaDocumento cargarGestionable(Integer id) {
         PlantillaDocumento plantilla = cargarVisible(id);
         if (esGlobal()) {
             return plantilla;
         }
-        Integer propia = contextoSeguridad.idFirmaAutenticadaRequerida();
-        if (!propia.equals(plantilla.getIdFirma())) {
-            throw new EntityNotFoundException("Recurso no encontrado");
+        if (plantilla.getIdPersona() != null) {
+            // cargarVisible ya exigió que sea mía.
+            return plantilla;
         }
-        return plantilla;
+        if (plantilla.getIdFirma() != null && contextoSeguridad.esAdmin()) {
+            Integer propia = contextoSeguridad.idFirmaAutenticadaRequerida();
+            if (propia.equals(plantilla.getIdFirma())) {
+                return plantilla;
+            }
+        }
+        throw new EntityNotFoundException("Recurso no encontrado");
     }
 
-    private void exigirNombreLibre(String nombre, Integer idFirma, Integer idExcluir) {
-        if (plantillaRepository.contarDuplicadas(nombre, idFirma, idExcluir) > 0) {
+    private void exigirNombreLibre(String nombre, Alcance alcance, Integer idExcluir) {
+        if (plantillaRepository.contarDuplicadas(
+                nombre, alcance.idFirma(), alcance.idPersona(), idExcluir) > 0) {
             throw new IllegalStateException(
                     "Ya existe una plantilla con ese nombre en este alcance.");
         }
+    }
+
+    /**
+     * Fuente validada contra la lista blanca, con la grafía canónica
+     * («times new roman» → «Times New Roman»). Null/blanco conserva
+     * {@code defecto}; fuera de lista es 400.
+     */
+    static String validarFuente(String fuente, String defecto) {
+        if (fuente == null || fuente.isBlank()) {
+            return defecto;
+        }
+        String pedida = fuente.trim();
+        for (String permitida : FUENTES_PERMITIDAS) {
+            if (permitida.equalsIgnoreCase(pedida)) {
+                return permitida;
+            }
+        }
+        throw new IllegalArgumentException(
+                "La fuente debe ser una de: " + String.join(", ", FUENTES_PERMITIDAS) + ".");
+    }
+
+    /** Tamaño validado 9-16; null conserva {@code defecto}, fuera es 400. */
+    static Integer validarTamano(Integer tamano, Integer defecto) {
+        if (tamano == null) {
+            return defecto;
+        }
+        if (tamano < TAMANO_MINIMO || tamano > TAMANO_MAXIMO) {
+            throw new IllegalArgumentException(
+                    "El tamaño de fuente debe estar entre " + TAMANO_MINIMO
+                            + " y " + TAMANO_MAXIMO + ".");
+        }
+        return tamano;
     }
 
     private static String textoONulo(String texto) {
@@ -626,9 +831,13 @@ public class PlantillaServiceImpl implements PlantillaService {
                 plantilla.getContenido(),
                 plantilla.getIdFirma(),
                 nombreFirma,
-                plantilla.getIdFirma() == null,
+                plantilla.getIdFirma() == null && plantilla.getIdPersona() == null,
                 plantilla.getActivo(),
                 plantilla.getCreadaEn(),
-                plantilla.getActualizadaEn());
+                plantilla.getActualizadaEn(),
+                plantilla.getIdPersona(),
+                alcanceDe(plantilla).tipo(),
+                plantilla.getFuente() == null ? FUENTE_DEFECTO : plantilla.getFuente(),
+                plantilla.getTamanoFuente() == null ? TAMANO_DEFECTO : plantilla.getTamanoFuente());
     }
 }

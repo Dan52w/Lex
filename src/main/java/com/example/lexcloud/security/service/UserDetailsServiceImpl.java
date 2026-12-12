@@ -21,6 +21,11 @@ public class UserDetailsServiceImpl implements UserDetailsService {
     @Override
     @Transactional(readOnly = true) // Usamos readOnly para optimizar
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
+        // OWASP: normalizar igual que en el registro (trim + minúsculas)
+        // también aquí, para que cualquier llamador (login o filtro JWT)
+        // resuelva la misma cuenta.
+        email = email == null ? null
+                : email.trim().toLowerCase(java.util.Locale.ROOT);
         // SVC-7: una sola consulta (correo + persona activa) en vez de dos.
         // El Login trae la Persona asociada (lazy, dentro de la transacción);
         // si el correo no existe o la persona está inactiva, el resultado es

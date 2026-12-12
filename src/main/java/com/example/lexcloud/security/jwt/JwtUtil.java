@@ -4,6 +4,7 @@ import com.example.lexcloud.security.service.UserDetailsImpl;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,6 +39,21 @@ public class JwtUtil {
 
     @Value("${lexcloud.jwt.expiration}")
     private int jwtExpirationMs;
+
+    /**
+     * OWASP: fail-fast al arranque si el secreto no da para HS256
+     * (mínimo 32 bytes / 256 bits en UTF-8). Sin esto, un secreto corto
+     * o vacío solo fallaba al firmar el primer token, ya en producción,
+     * y uno débil era forzable por diccionario fuera de línea.
+     */
+    @PostConstruct
+    void validarSecreto() {
+        if (jwtSecret == null
+                || jwtSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                    "lexcloud.jwt.secret debe tener al menos 32 bytes (256 bits) para HS256.");
+        }
+    }
 
     // Generar el token
     public String generateJwtToken(Authentication authentication) {
@@ -77,25 +93,23 @@ public class JwtUtil {
             // verifica la firma y la expiración; los claims se comprueban
             // abajo.
             Claims claims = parseClaims(authToken);
-            // S4 — `iss` y `aud` deben ser los del servicio cuando están
-            // presentes. TRANSICIÓN: los tokens emitidos ANTES de este
-            // cambio no llevan `iss`/`aud` (tampoco `jti`); rechazarlos
-            // aquí cerraría la sesión vigente de Daniel sin avisar, así
-            // que se aceptan hasta que expiren solos (máximo 24 h, según
-            // lexcloud.jwt.expiration=86400000). Un token que SÍ trae
-            // `iss`/`aud` con valores distintos se rechaza siempre: sin
-            // el secreto nadie puede fabricar uno con los valores
-            // correctos, así que la tolerancia solo cubre tokens legacy
-            // auténticos. Pasada la transición, endurecer aquí exigiendo
-            // `iss` y `aud` siempre (ver TokenRevocadoService).
-            String issuer = claims.getIssuer();
-            if (issuer != null && !ISSUER.equals(issuer)) {
-                log.debug("Token JWT rechazado: issuer inesperado: {}", issuer);
+            // OWASP: iss, aud y jti son OBLIGATORIOS y deben ser los del
+            // servicio. Se acabó la tolerancia de transición a tokens
+            // legacy sin estos claims: un token sin jti no es revocable
+            // (el logout no lo invalidaría) y uno sin iss/aud no prueba
+            // haber sido emitido para esta API. Los tokens vigentes sin
+            // claims quedan invalidados y toca volver a iniciar sesión.
+            if (!ISSUER.equals(claims.getIssuer())) {
+                log.debug("Token JWT rechazado: issuer ausente o inesperado");
                 return false;
             }
             Set<String> audience = claims.getAudience();
-            if (audience != null && !audience.isEmpty() && !audience.contains(AUDIENCE)) {
-                log.debug("Token JWT rechazado: audience inesperada: {}", audience);
+            if (audience == null || !audience.contains(AUDIENCE)) {
+                log.debug("Token JWT rechazado: audience ausente o inesperada");
+                return false;
+            }
+            if (claims.getId() == null || claims.getId().isBlank()) {
+                log.debug("Token JWT rechazado: sin jti");
                 return false;
             }
             return true;
@@ -114,8 +128,9 @@ public class JwtUtil {
     }
 
     /**
-     * Claim {@code jti} del token (H-03). {@code null} en tokens legacy
-     * emitidos antes de este cambio: esos tokens no son revocables.
+     * Claim {@code jti} del token (H-03). Obligatorio desde la guarda
+     * OWASP de {@link #validateJwtToken}: un token válido siempre lo
+     * trae y siempre es revocable.
      */
     public String getJtiFromJwtToken(String token) {
         return parseClaims(token).getId();

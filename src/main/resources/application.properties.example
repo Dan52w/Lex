@@ -16,6 +16,16 @@ spring.application.name=LexCloud
 # Puerto: Render inyecta PORT (por defecto 10000); en local cae a 8080.
 server.port=${PORT:8080}
 
+# Detrás del proxy de Render (TLS terminado en el proxy): framework hace
+# que Spring respete X-Forwarded-For/Proto/Host, para que la IP real del
+# cliente (rate limit de login, auditoría) y el esquema https (HSTS,
+# URLs absolutas) sean los del cliente y no los del proxy. Sin esto, el
+# rate limit por IP veía a todos los clientes como la IP del proxy.
+# Solo es seguro porque el único que puede llegar al puerto es el proxy
+# de Render; si el servicio quedara expuesto directo, un cliente podría
+# falsificar X-Forwarded-For.
+server.forward-headers-strategy=framework
+
 # Hilos Tomcat acotados (defecto 200): cada hilo reserva stack; en Render
 # free (512 MB) 50 sobran para la demo y acotan la memoria nativa.
 server.tomcat.threads.max=50

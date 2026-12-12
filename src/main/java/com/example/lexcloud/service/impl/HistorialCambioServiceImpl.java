@@ -31,17 +31,20 @@ public class HistorialCambioServiceImpl implements HistorialCambioService {
     private final Persona_Repository personaRepository;
     private final HistorialCambioMapper historialMapper;
     private final ContextoSeguridad contextoSeguridad;
+    private final GuardaPermisosVinculo guardaPermisosVinculo;
 
     public HistorialCambioServiceImpl(HistorialCambio_Repository historialRepository,
                                       Caso_Repository casoRepository,
                                       Persona_Repository personaRepository,
                                       HistorialCambioMapper historialMapper,
-                                      ContextoSeguridad contextoSeguridad) {
+                                      ContextoSeguridad contextoSeguridad,
+                                      GuardaPermisosVinculo guardaPermisosVinculo) {
         this.historialRepository = historialRepository;
         this.casoRepository = casoRepository;
         this.personaRepository = personaRepository;
         this.historialMapper = historialMapper;
         this.contextoSeguridad = contextoSeguridad;
+        this.guardaPermisosVinculo = guardaPermisosVinculo;
     }
 
     @Override
@@ -49,6 +52,12 @@ public class HistorialCambioServiceImpl implements HistorialCambioService {
     public HistorialCambioResponseDTO guardar(HistorialCambioRequestDTO request) {
         // SVC-4: solo se registra historial en casos a los que se tiene acceso.
         contextoSeguridad.verificarAccesoACaso(request.idCaso());
+        // OWASP: el historial MANUAL (este guardar, el del endpoint)
+        // exige puede_editar, salvo admin o Principal autorizado: un
+        // apoyo de solo lectura no debe poder escribir en el historial
+        // visible del caso. registrarEnCaso (entradas del sistema) no
+        // pasa por aquí y no se recorta.
+        guardaPermisosVinculo.exigirPuedeEditar(request.idCaso());
 
         Historial_Cambio historial = historialMapper.toEntity(request);
 

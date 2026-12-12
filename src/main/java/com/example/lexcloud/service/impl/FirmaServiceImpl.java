@@ -131,8 +131,22 @@ public class FirmaServiceImpl implements FirmaService {
         // nombre). El selector de firma del front usa listarTodas (admin).
         contextoSeguridad.exigirPersonalDeFirma();
         String termino = nombre == null ? "" : nombre.trim();
-        return firmaMapper.toResponseList(
-                firmaRepository.findAllByNombre(termino, Paginacion.crear(page, size)));
+        // OWASP: buscar firmas por nombre queda acotado a la propia
+        // firma; solo el súper admin busca en todas. Sin firma
+        // resoluble (incluido el admin bootstrap) no se devuelve nada:
+        // enumerar firmas ajenas era el oráculo.
+        if (contextoSeguridad.esSuperAdmin()) {
+            return firmaMapper.toResponseList(
+                    firmaRepository.findAllByNombre(termino, Paginacion.crear(page, size)));
+        }
+        return contextoSeguridad.idFirmaAutenticada()
+                .flatMap(firmaRepository::findById)
+                .filter(firma -> termino.isEmpty()
+                        || (firma.getNombre() != null
+                                && firma.getNombre().toLowerCase(java.util.Locale.ROOT)
+                                        .contains(termino.toLowerCase(java.util.Locale.ROOT))))
+                .map(firma -> List.of(firmaMapper.toResponse(firma)))
+                .orElse(List.of());
     }
 
     /**
@@ -151,8 +165,16 @@ public class FirmaServiceImpl implements FirmaService {
         // Fase 2B-FIX (G1): el CLIENTE solo existe en el portal; esta vía
         // es personal de firma aunque solo devuelva la propia firma.
         contextoSeguridad.exigirPersonalDeFirma();
+        if (nit == null) {
+            return Optional.empty();
+        }
+        // OWASP: acotado a la propia firma, salvo el súper admin.
+        if (contextoSeguridad.esSuperAdmin()) {
+            return firmaRepository.findByNit(nit.trim())
+                    .map(firmaMapper::toResponse);
+        }
         Integer firmaPropia = contextoSeguridad.idFirmaAutenticada().orElse(null);
-        if (nit == null || firmaPropia == null) {
+        if (firmaPropia == null) {
             return Optional.empty();
         }
         return firmaRepository.findByNit(nit.trim())
@@ -174,11 +196,10 @@ public class FirmaServiceImpl implements FirmaService {
             return firmaRepository.findById(id)
                     .map(firmaMapper::toResponse);
         }
+        // OWASP: acotado a la propia firma salvo súper admin (la rama
+        // global del admin bootstrap sin firma desaparece en la
+        // búsqueda: sin firma propia no se devuelve ninguna).
         Optional<Integer> firmaPropia = contextoSeguridad.idFirmaAutenticada();
-        if (firmaPropia.isEmpty() && contextoSeguridad.esAdmin()) {
-            return firmaRepository.findById(id)
-                    .map(firmaMapper::toResponse);
-        }
         if (firmaPropia.isEmpty() || !firmaPropia.get().equals(id)) {
             return Optional.empty();
         }

@@ -170,6 +170,26 @@ public class AuditoriaSeguridadService {
     /** Flujos por rama (V16): el caso avanzó/retrocedió de etapa. */
     public static final String ACCION_ETAPA_CAMBIO = "ETAPA_CAMBIO";
 
+    /**
+     * OWASP: se creó una credencial de acceso (registro de login,
+     * fail-closed: misma transacción que el alta; sin constancia no hay
+     * credencial). El detalle nunca lleva la contraseña.
+     */
+    public static final String ACCION_CREDENCIAL_CREADA = "CREDENCIAL_CREADA";
+
+    /** OWASP: documento subido manualmente a un caso (fail-closed). */
+    public static final String ACCION_DOCUMENTO_SUBIDO = "DOCUMENTO_SUBIDO";
+
+    /** OWASP: documento eliminado de un caso (fail-closed). */
+    public static final String ACCION_DOCUMENTO_ELIMINADO = "DOCUMENTO_ELIMINADO";
+
+    /**
+     * OWASP: intento de login rechazado por bloqueo de cuenta (5 fallos
+     * en 15 min). Best-effort, como el login fallido: propagar el fallo
+     * de auditoría convertiría el 429 en un 500.
+     */
+    public static final String ACCION_LOGIN_BLOQUEADO = "LOGIN_BLOQUEADO";
+
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;
 

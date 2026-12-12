@@ -20,6 +20,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -90,7 +91,11 @@ public class WebSecurityConfig {
         // desautorizar, rechazar, desactivar) fallaban el preflight del
         // navegador porque no estaba en los métodos permitidos.
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowCredentials(true);
+        // OWASP: Bearer-only, sin cookies: no hay credenciales que el
+        // navegador deba enviar en CORS. allowCredentials=true solo
+        // ampliaba la superficie (y con orígenes concretos no hacía
+        // falta para el Authorization header, que es header permitido).
+        config.setAllowCredentials(false);
 
         // Permitimos todos los headers necesarios para JWT
         config.setAllowedHeaders(Arrays.asList("Authorization", "Cache-Control", "Content-Type", "Accept"));
@@ -117,6 +122,29 @@ public class WebSecurityConfig {
                 // que no hay petición forjada que aprovechar. Si algún día
                 // vuelve una cookie de autenticación, el CSRF debe reactivarse.
                 .csrf(AbstractHttpConfigurer::disable)
+                // OWASP: headers de seguridad. La API solo devuelve JSON
+                // (y archivos con Content-Disposition): nada debe
+                // cargarse ni enmarcarse desde estas respuestas.
+                // - CSP default-src 'none' + frame-ancestors 'none':
+                //   si una respuesta se abriera como documento, no carga
+                //   recursos ni puede enmarcarse (clickjacking).
+                // - Referrer-Policy no-referrer: las URLs con token de
+                //   descarga no se filtran como Referer.
+                // - Permissions-Policy restrictiva: sin cámara, micro,
+                //   geolocalización ni pagos desde este origen.
+                // - HSTS 1 año con subdominios (solo se emite en HTTPS,
+                //   que es como Render sirve el servicio tras su proxy).
+                .headers(headers -> headers
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(
+                                "default-src 'none'; frame-ancestors 'none'"))
+                        .referrerPolicy(referrer -> referrer.policy(
+                                ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                        .permissionsPolicy(permissions -> permissions.policy(
+                                "camera=(), microphone=(), geolocation=(), "
+                                        + "payment=(), usb=(), interest-cohort=()"))
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(true)
+                                .maxAgeInSeconds(31_536_000L)))
                 // Usamos el bean corsConfigurationSource definido arriba
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(unauthorizedHandler))
@@ -134,7 +162,11 @@ public class WebSecurityConfig {
                         // sesión recibe 403. Si /register exigiera autenticación
                         // aquí, el bootstrap sería imposible: no habría cuenta
                         // con la que autenticarse.
-                        auth.requestMatchers("/api/auth/login", "/api/auth/register").permitAll()
+                        // OWASP: permitAll SOLO en POST (login/register no
+                        // existen en otro método; un GET público a esas
+                        // rutas era superficie innecesaria).
+                        auth.requestMatchers(HttpMethod.POST,
+                                        "/api/auth/login", "/api/auth/register").permitAll()
                                 // Fase 2A-2 — la descarga por enlace firmado se
                                 // autentica con el token de un solo uso (query
                                 // param), no con Bearer: el endpoint valida el

@@ -74,6 +74,10 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
         // A2: verificar acceso ANTES de cualquier findById, para no oracular
         // personas, clientes, casos ni vínculos que no se pueden ver.
         contextoSeguridad.verificarAccesoACaso(request.idCaso());
+        // OWASP: vincular a otra persona es trabajar el caso: exige
+        // puede_editar en el vínculo propio, salvo admin o Principal
+        // autorizado (misma exención que GuardaPermisosVinculo).
+        exigirPuedeEditarParaVincular(request.idCaso());
 
         // 1. Validar existencia y estado activo de la Persona (Abogado/Staff)
         Persona persona = personaRepository.findById(request.idPersona())
@@ -111,24 +115,18 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
 
         // 4. CONTROL DE SEGURIDAD CRÍTICO (Multi-tenancy cruzado):
         // Validamos que el cliente y el caso pertenezcan al mismo bufete (Firma)
-        if (caso.getFirma() != null && !cliente.getFirma().getId().equals(caso.getFirma().getId())) {
+        if (caso.getFirma() == null || cliente.getFirma() == null
+                || !cliente.getFirma().getId().equals(caso.getFirma().getId())) {
             throw new SecurityException("Inconsistencia de seguridad: El cliente y el caso no pertenecen a la misma firma.");
         }
 
-        // 4b. La persona vinculada también debe ser de la firma del caso, cuando
-        // su firma se pueda resolver (tiene registro de abogado). Se mantiene
-        // con .ifPresent y NO se convierte en denegación: el personal sin
-        // registro de abogado recibe vínculos legítimamente (el portón es C7
-        // —la autorización la decide un admin o el Principal autorizado— y el
-        // vínculo nace PENDIENTE, sin acceso hasta que se autorice).
-        abogadoRepository.findByPersonaId(persona.getId())
-                .ifPresent(abogado -> {
-                    if (caso.getFirma() != null
-                            && !abogado.getFirma().getId().equals(caso.getFirma().getId())) {
-                        throw new SecurityException(
-                                "La persona pertenece a otra firma y no se puede vincular a este caso.");
-                    }
-                });
+        // 4b. OWASP: la persona vinculada debe ser personal de la firma
+        // del caso (firma efectiva resuelta = firma del caso, fail-closed
+        // si no se puede resolver), nunca CLIENTE ni la persona del
+        // sistema. Antes solo se comprobaba si tenía registro de abogado
+        // y el personal sin firma resoluble pasaba: al autorizarse, ese
+        // vínculo le daba acceso a un caso de una firma ajena.
+        validarPersonaParaCaso(persona, caso);
 
         // M18: un solo cliente por caso. Si el caso ya tiene vínculos con un
         // cliente distinto al del request, se rechaza (hacia adelante;
@@ -332,6 +330,10 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
     @Override
     public void autorizarAcceso(Integer idVinculoCaso) {
         Vinculo_Caso vc = cargarParaGobierno(idVinculoCaso);
+        // OWASP: revalidar al autorizar (no solo al vincular): un vínculo
+        // creado antes de esta guarda, o cuya persona cambió de firma o
+        // de rol después, no debe poder autorizarse.
+        validarPersonaParaCaso(vc.getPersonaFirma(), vc.getCaso());
         if (vc.getEstado() == EstadoVinculo.AUTORIZADO) {
             throw new IllegalStateException("El vínculo ya está autorizado.");
         }
@@ -566,6 +568,58 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
             throw new IllegalArgumentException("El caso del vínculo está inactivo.");
         }
         return vc;
+    }
+
+    /**
+     * OWASP: la persona de un vínculo debe ser personal de firma de la
+     * firma del caso: ni CLIENTE, ni la persona del sistema, y su firma
+     * efectiva (abogado activo o personas.id_firma) debe ser la del caso.
+     * Sin firma resoluble se deniega (fail-closed).
+     */
+    private void validarPersonaParaCaso(Persona persona, Caso caso) {
+        if (persona == null || caso == null || caso.getFirma() == null) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
+        if (contextoSeguridad.esPersonaSistema(persona)
+                || ContextoSeguridad.esRolCliente(persona.getRol())) {
+            throw new SecurityException(
+                    "La persona no es personal de firma y no se puede vincular a un caso.");
+        }
+        Optional<Integer> firmaPersona =
+                contextoSeguridad.resolverIdFirmaDePersona(persona.getId());
+        if (firmaPersona.isEmpty()
+                || !firmaPersona.get().equals(caso.getFirma().getId())) {
+            throw new SecurityException(
+                    "La persona no pertenece a la firma del caso y no se puede vincular a él.");
+        }
+    }
+
+    /**
+     * OWASP: quien vincula necesita puede_editar en su vínculo
+     * AUTORIZADO con el caso, salvo admin o Principal autorizado
+     * (mismo criterio y exenciones que GuardaPermisosVinculo).
+     */
+    private void exigirPuedeEditarParaVincular(Integer idCaso) {
+        if (contextoSeguridad.esAdmin()) {
+            return;
+        }
+        Integer yo = contextoSeguridad.idPersonaAutenticada();
+        boolean permitido = vinculoCasoRepository
+                .findByPersonaFirma_IdAndCaso_IdAndEstado(yo, idCaso, EstadoVinculo.AUTORIZADO)
+                .stream()
+                .anyMatch(vc -> esPrincipal(vc)
+                        || !Boolean.FALSE.equals(vc.getPuedeEditar()));
+        if (!permitido) {
+            throw new SecurityException(
+                    "No tienes permiso para editar este caso. Pide al abogado principal "
+                            + "o a un administrador que ajuste tus permisos de apoyo.");
+        }
+    }
+
+    private static boolean esPrincipal(Vinculo_Caso vc) {
+        return vc.getVinculo() != null && vc.getVinculo().getNombre() != null
+                && VinculoCaso_Repository.VINCULO_PRINCIPAL
+                        .equalsIgnoreCase(vc.getVinculo().getNombre().trim());
     }
 
     /**

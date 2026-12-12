@@ -2,6 +2,7 @@ package com.example.lexcloud.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
 
@@ -11,6 +12,7 @@ public record HistorialCambioRequestDTO(
         // llamadores existentes (VinculoCasoServiceImpl.auditar).
         LocalDateTime fecha,
         @NotBlank(message = "Debe haber una breve descripción del cambio o actualización")
+        @Size(max = 2000, message = "La descripción no puede superar los 2000 caracteres")
         String descripcion,
         @NotNull(message = "Debe haber un caso referenciado")
         Integer idCaso,

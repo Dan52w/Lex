@@ -264,7 +264,8 @@ class AsignacionApoyoServiceImplTest {
                 mock(FileStorageService.class),
                 contexto,
                 mock(HistorialCambioService.class),
-                new GuardaPermisosVinculo(contexto, vinculoCasoRepository));
+                new GuardaPermisosVinculo(contexto, vinculoCasoRepository),
+                mock(AuditoriaSeguridadService.class));
 
         DocumentoRequestDTO request = new DocumentoRequestDTO(
                 101, "Demanda.pdf", "", 1, "900123456");

@@ -84,6 +84,18 @@ public class EquipoAbogadoServiceImpl implements EquipoAbogadoService {
         if (contextoSeguridad.esPersonaSistema(persona)) {
             throw new IllegalArgumentException("La persona del sistema no puede formar parte de un equipo.");
         }
+        // OWASP: la persona del equipo debe ser de la misma firma que el
+        // abogado y nunca CLIENTE (no es personal de firma). Firma
+        // efectiva resuelta como en el resto; sin firma, se deniega.
+        if (ContextoSeguridad.esRolCliente(persona.getRol())) {
+            throw new IllegalArgumentException("Una persona con rol CLIENTE no puede formar parte de un equipo.");
+        }
+        Integer idFirmaAbogado = abogado.getFirma() != null ? abogado.getFirma().getId() : null;
+        if (idFirmaAbogado == null
+                || contextoSeguridad.resolverIdFirmaDePersona(persona.getId())
+                        .filter(idFirmaAbogado::equals).isEmpty()) {
+            throw new IllegalArgumentException("La persona no pertenece a la firma del abogado.");
+        }
         if (!Boolean.TRUE.equals(abogado.getActivo())
                 || abogado.getPersona() == null
                 || !Boolean.TRUE.equals(abogado.getPersona().getActivo())) {

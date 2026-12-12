@@ -6,6 +6,7 @@ import com.example.lexcloud.entidades.Persona;
 import com.example.lexcloud.repositorios.Login_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.AuthService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,15 +35,18 @@ public class AuthServiceImpl implements AuthService {
     private final Persona_Repository personaRepository;
     private final PasswordEncoder encoder;
     private final ContextoSeguridad contextoSeguridad;
+    private final AuditoriaSeguridadService auditoriaService;
 
     public AuthServiceImpl(Login_Repository loginRepository,
                            Persona_Repository personaRepository,
                            PasswordEncoder encoder,
-                           ContextoSeguridad contextoSeguridad) {
+                           ContextoSeguridad contextoSeguridad,
+                           AuditoriaSeguridadService auditoriaService) {
         this.loginRepository = loginRepository;
         this.personaRepository = personaRepository;
         this.encoder = encoder;
         this.contextoSeguridad = contextoSeguridad;
+        this.auditoriaService = auditoriaService;
     }
 
     @Override
@@ -178,6 +182,15 @@ public class AuthServiceImpl implements AuthService {
                     request.idPersona());
             throw new IllegalArgumentException(MENSAJE_REGISTRO_GENERICO);
         }
+        // OWASP: crear una credencial queda auditado, fail-closed y en
+        // la misma transacción que el alta (si la auditoría falla, la
+        // credencial no queda creada). En bootstrap el actor es NULL
+        // (aún no hay sesión). Sin contraseña en el detalle, nunca.
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_CREDENCIAL_CREADA,
+                "LOGIN", persona.getId(),
+                contextoSeguridad.resolverIdFirmaDePersona(persona.getId()).orElse(null),
+                "Credencial creada para la persona " + persona.getId()
+                        + (bootstrap ? " (bootstrap: primera cuenta)" : "") + ".");
     }
 
     @Override

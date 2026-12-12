@@ -27,7 +27,13 @@ import java.util.Map;
 @RestController
 public class HealthController {
 
+    /** OWASP: el resultado de la BD se cachea 5 s (ver health()). */
+    private static final long CACHE_MS = 5_000L;
+
     private final DataSource dataSource;
+
+    private volatile long ultimoChequeoMs = 0L;
+    private volatile boolean ultimoResultadoUp = false;
 
     public HealthController(DataSource dataSource) {
         this.dataSource = dataSource;
@@ -35,15 +41,34 @@ public class HealthController {
 
     @GetMapping("/health")
     public ResponseEntity<Map<String, String>> health() {
-        try (Connection connection = dataSource.getConnection()) {
-            if (connection.isValid(2)) {
-                return ResponseEntity.ok(Map.of("status", "UP"));
+        // OWASP: /health es público y sin caché cada petición abría una
+        // conexión real a la BD: un martilleo anónimo agotaba el pool
+        // (5 conexiones) y tumbaba el servicio. El resultado se cachea
+        // 5 s; el synchronized evita la estampida al expirar la caché
+        // (un solo hilo chequea, el resto espera y lee el resultado).
+        // Render/UptimeRobot chequean con mucha menos frecuencia que
+        // 5 s, así que la detección de caída no se resiente.
+        synchronized (this) {
+            long ahora = System.currentTimeMillis();
+            if (ahora - ultimoChequeoMs < CACHE_MS) {
+                return respuesta(ultimoResultadoUp);
             }
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("status", "DOWN"));
-        } catch (SQLException ex) {
-            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.of("status", "DOWN"));
+            boolean up;
+            try (Connection connection = dataSource.getConnection()) {
+                up = connection.isValid(2);
+            } catch (SQLException ex) {
+                up = false;
+            }
+            ultimoResultadoUp = up;
+            ultimoChequeoMs = ahora;
+            return respuesta(up);
         }
+    }
+
+    private ResponseEntity<Map<String, String>> respuesta(boolean up) {
+        return up
+                ? ResponseEntity.ok(Map.of("status", "UP"))
+                : ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(Map.of("status", "DOWN"));
     }
 }

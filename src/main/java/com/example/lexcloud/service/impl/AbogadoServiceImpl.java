@@ -82,9 +82,7 @@ public class AbogadoServiceImpl implements AbogadoService {
         if (Boolean.FALSE.equals(persona.getActivo())) {
             throw new IllegalArgumentException("No se puede crear un abogado para una persona inactiva.");
         }
-        if (ContextoSeguridad.CC_PERSONA_SISTEMA.equals(persona.getCc())) {
-            throw new IllegalArgumentException("La persona del sistema no puede tener registro de abogado.");
-        }
+        validarPersonaDestino(persona, idFirma);
         abogado.setPersona(persona);
         // Sin duplicados: una persona solo puede tener un registro de abogado
         // (la BD tiene UNIQUE en id_persona).
@@ -227,6 +225,14 @@ public class AbogadoServiceImpl implements AbogadoService {
         // puede mover a otra firma.
         contextoSeguridad.verificarAccesoAAbogado(oldAbogado);
         contextoSeguridad.verificarMismaFirma(request.idFirma());
+        // OWASP: mover el registro de abogado a otra firma es solo del
+        // súper admin (un admin de firma, ni siquiera bootstrap, lo mueve).
+        if (oldAbogado.getFirma() != null
+                && !request.idFirma().equals(oldAbogado.getFirma().getId())
+                && !contextoSeguridad.esSuperAdmin()) {
+            throw new SecurityException(
+                    "Solo un súper administrador puede mover un abogado a otra firma.");
+        }
 
         // M9 (mismo criterio que Cliente): un abogado inactivo no se edita;
         // primero se reactiva con reactivarAbogado.
@@ -241,9 +247,7 @@ public class AbogadoServiceImpl implements AbogadoService {
         if (Boolean.FALSE.equals(personaDestino.getActivo())) {
             throw new IllegalArgumentException("No se puede asignar un abogado a una persona inactiva.");
         }
-        if (ContextoSeguridad.CC_PERSONA_SISTEMA.equals(personaDestino.getCc())) {
-            throw new IllegalArgumentException("La persona del sistema no puede tener registro de abogado.");
-        }
+        validarPersonaDestino(personaDestino, request.idFirma());
         abogadoRepository.findByPersonaId(request.idPersona())
                 .filter(otro -> !otro.getId().equals(id))
                 .ifPresent(otro -> {
@@ -328,6 +332,29 @@ public class AbogadoServiceImpl implements AbogadoService {
         // activa) hasta que la persona se reactive en PersonaService.
         abogado.setActivo(true);
         abogadoRepository.save(abogado);
+    }
+
+    /**
+     * OWASP: la persona destino debe pertenecer ya a la firma destino o
+     * no tener firma resoluble (al crear el abogado se le asigna). Si
+     * pertenece a otra firma, solo el súper admin puede moverla. Nunca
+     * la persona del sistema ni una con rol CLIENTE (no es personal de
+     * firma: un registro de abogado le daría alcance por firma).
+     */
+    private void validarPersonaDestino(Persona persona, Integer idFirmaDestino) {
+        if (ContextoSeguridad.CC_PERSONA_SISTEMA.equals(persona.getCc())) {
+            throw new IllegalArgumentException("La persona del sistema no puede tener registro de abogado.");
+        }
+        if (ContextoSeguridad.esRolCliente(persona.getRol())) {
+            throw new IllegalArgumentException("Una persona con rol CLIENTE no puede tener registro de abogado.");
+        }
+        Optional<Integer> firmaActual =
+                contextoSeguridad.resolverIdFirmaDePersona(persona.getId());
+        if (firmaActual.isPresent() && !firmaActual.get().equals(idFirmaDestino)
+                && !contextoSeguridad.esSuperAdmin()) {
+            throw new SecurityException(
+                    "La persona pertenece a otra firma; solo un súper administrador puede moverla.");
+        }
     }
 
     /**

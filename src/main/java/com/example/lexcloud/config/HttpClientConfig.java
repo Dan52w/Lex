@@ -5,6 +5,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
+import java.net.HttpURLConnection;
 import java.time.Duration;
 
 /**
@@ -29,7 +31,22 @@ public class HttpClientConfig {
 
     @Bean
     public RestTemplate restTemplate() {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        // OWASP: sin seguir redirecciones. Este cliente lleva la key de
+        // servicio del storage en el header Authorization: un 3xx del
+        // destino (o de un intermediario) no debe reenviar esa petición
+        // —con sus headers— a otra URL. Un redirect del storage es un
+        // error de configuración y debe verse como respuesta 3xx, no
+        // seguirse en silencio. HttpURLConnection sigue redirects por
+        // defecto en GET/HEAD; se apaga por conexión (no el estático
+        // global, que afectaría a todo el proceso).
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(HttpURLConnection connection)
+                    throws IOException {
+                super.prepareConnection(connection);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
         factory.setConnectTimeout(CONNECT_TIMEOUT);
         factory.setReadTimeout(READ_TIMEOUT);
         return new RestTemplate(factory);

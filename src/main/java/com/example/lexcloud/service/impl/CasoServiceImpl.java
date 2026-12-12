@@ -136,6 +136,14 @@ public class CasoServiceImpl implements CasoService {
         Cliente cliente = clienteRepository.findById(request.idCliente())
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
         contextoSeguridad.verificarAccesoACliente(cliente);
+        // OWASP: el cliente debe ser de la firma en la que se radica el
+        // caso. verificarAccesoACliente deja pasar al súper admin y al
+        // admin bootstrap con clientes de cualquier firma: sin esto se
+        // podía crear un caso en la firma A con el cliente de la B.
+        // 404 neutro, como el resto de incoherencias de firma al crear.
+        if (cliente.getFirma() == null || !idFirma.equals(cliente.getFirma().getId())) {
+            throw new EntityNotFoundException("Recurso no encontrado");
+        }
         if (!Boolean.TRUE.equals(cliente.getActivo())) {
             throw new IllegalArgumentException("El cliente no está activo.");
         }

@@ -9,6 +9,7 @@ import com.example.lexcloud.repositorios.Caso_Repository;
 import com.example.lexcloud.repositorios.Documento_Repository;
 import com.example.lexcloud.repositorios.TipoDocumento_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.DocumentoService;
 import com.example.lexcloud.service.FileStorageService;
 import com.example.lexcloud.service.HistorialCambioService;
@@ -37,6 +38,7 @@ public class DocumentoServiceImpl implements DocumentoService {
     private final ContextoSeguridad contextoSeguridad;
     private final HistorialCambioService historialCambioService;
     private final GuardaPermisosVinculo guardaPermisosVinculo;
+    private final AuditoriaSeguridadService auditoriaService;
 
     public DocumentoServiceImpl(Documento_Repository documentoRepository,
                                 Caso_Repository casoRepository,
@@ -45,7 +47,8 @@ public class DocumentoServiceImpl implements DocumentoService {
                                 FileStorageService fileStorageService,
                                 ContextoSeguridad contextoSeguridad,
                                 HistorialCambioService historialCambioService,
-                                GuardaPermisosVinculo guardaPermisosVinculo) {
+                                GuardaPermisosVinculo guardaPermisosVinculo,
+                                AuditoriaSeguridadService auditoriaService) {
         this.documentoRepository = documentoRepository;
         this.casoRepository = casoRepository;
         this.tipoDocumentoRepository = tipoDocumentoRepository;
@@ -54,6 +57,7 @@ public class DocumentoServiceImpl implements DocumentoService {
         this.contextoSeguridad = contextoSeguridad;
         this.historialCambioService = historialCambioService;
         this.guardaPermisosVinculo = guardaPermisosVinculo;
+        this.auditoriaService = auditoriaService;
     }
 
     @Override
@@ -132,6 +136,23 @@ public class DocumentoServiceImpl implements DocumentoService {
             historialCambioService.registrarEnCaso(caso, descripcionHistorial);
         }
 
+        // OWASP: la subida manual queda en auditoría de seguridad,
+        // fail-closed en esta misma transacción (si falla, el registro
+        // revierte y el controlador compensa borrando el archivo). La
+        // generación desde plantilla pasa por aquí con su descripción
+        // de historial («Documento generado...») y ya audita
+        // DOCUMENTO_GENERADO en PlantillaServiceImpl: no se duplica.
+        // La subida manual es la del overload por defecto de la
+        // interfaz, cuya descripción empieza por «Documento subido:».
+        if (descripcionHistorial != null
+                && descripcionHistorial.startsWith("Documento subido:")) {
+            auditoriaService.registrar(AuditoriaSeguridadService.ACCION_DOCUMENTO_SUBIDO,
+                    "DOCUMENTO", documentoGuardado.getId(),
+                    caso.getFirma() != null ? caso.getFirma().getId() : null,
+                    "Documento subido al caso " + caso.getId()
+                            + ": " + documentoGuardado.getNombre());
+        }
+
         // 7. Retornar la respuesta mapeada
         return documentoMapper.toResponse(documentoGuardado);
     }
@@ -194,6 +215,17 @@ public class DocumentoServiceImpl implements DocumentoService {
         // revierte y el archivo sigue donde estaba.
         historialCambioService.registrarEnCaso(casoDocumento,
                 "Documento eliminado: " + nombreDocumento);
+
+        // OWASP: la eliminación queda en auditoría de seguridad,
+        // fail-closed en esta misma transacción y ANTES de borrar el
+        // archivo físico: si la auditoría falla, el registro revierte
+        // y el archivo sigue donde estaba.
+        auditoriaService.registrar(AuditoriaSeguridadService.ACCION_DOCUMENTO_ELIMINADO,
+                "DOCUMENTO", id,
+                casoDocumento.getFirma() != null
+                        ? casoDocumento.getFirma().getId() : null,
+                "Documento eliminado del caso " + casoDocumento.getId()
+                        + ": " + nombreDocumento);
 
         if (rutaArchivo != null && !rutaArchivo.isEmpty()) {
             try {

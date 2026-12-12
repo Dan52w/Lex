@@ -26,8 +26,14 @@ RUN ./gradlew build -x test --no-daemon
 # menos disco y menos memoria nativa residente que el JDK completo)
 FROM eclipse-temurin:25-jre-jammy
 WORKDIR /app
+# OWASP: la aplicación corre como usuario sin privilegios, no como
+# root: si el proceso Java se ve comprometido, no tiene escritura
+# fuera de /app ni puede tocar el resto del contenedor.
+RUN groupadd --system app && useradd --system --gid app --home-dir /app app \
+    && chown -R app:app /app
 # Copiamos el jar generado
-COPY --from=build /app/build/libs/*.jar app.jar
+COPY --from=build --chown=app:app /app/build/libs/*.jar app.jar
+USER app:app
 EXPOSE 8080
 # Render free = 512 MB totales de contenedor. El heap no es todo: metaspace,
 # code cache, stacks de hilos y memoria directa/nativa también cuentan, y con

@@ -294,6 +294,10 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
                     "La asignación de apoyo está desactivada; no se puede aplicar a casos.");
         }
 
+        // OWASP: salvo admin, los permisos concedidos se recortan por
+        // intersección con los del vínculo del abogado destino en cada
+        // caso (ver vincularCasos): nadie delega más de lo que tiene.
+        boolean esAdminActor = contextoSeguridad.esAdmin();
         boolean puedeEditar = !Boolean.FALSE.equals(request.puedeEditar());
         boolean puedeDocumentos = !Boolean.FALSE.equals(request.puedeDocumentos());
         boolean puedeAgendar = !Boolean.FALSE.equals(request.puedeAgendar());
@@ -304,7 +308,7 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
         int vinculados = 0;
         if (alcance != Alcance.NINGUNO) {
             vinculados = vincularCasos(asignacion, alcance,
-                    puedeEditar, puedeDocumentos, puedeAgendar);
+                    puedeEditar, puedeDocumentos, puedeAgendar, esAdminActor);
         }
 
         auditoriaService.registrar(ACCION_ASIGNACION_APOYO_APLICADA,
@@ -316,7 +320,11 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
                         + ", abogado " + asignacion.getAbogado().getId()
                         + "; permisos editar=" + puedeEditar
                         + ", documentos=" + puedeDocumentos
-                        + ", agendar=" + puedeAgendar + ").");
+                        + ", agendar=" + puedeAgendar
+                        + (esAdminActor ? ""
+                                : "; recortados por intersección con el vínculo "
+                                        + "del abogado destino en cada caso")
+                        + ").");
         int totalVinculados = vinculados;
         notificarTrasCommit(() -> notificar(apoyo.getId(), "Acceso a casos como apoyo",
                 totalVinculados > 0
@@ -336,7 +344,7 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
      */
     private int vincularCasos(AsignacionApoyo asignacion, Alcance alcance,
                               boolean puedeEditar, boolean puedeDocumentos,
-                              boolean puedeAgendar) {
+                              boolean puedeAgendar, boolean esAdminActor) {
         Persona apoyo = asignacion.getPersonaApoyo();
         Integer idPersonaAbogado = asignacion.getAbogado().getPersona().getId();
         List<Vinculo_Caso> vinculosAbogado = vinculoCasoRepository
@@ -390,9 +398,17 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
             // AUTORIZADO: quien aplica (abogado destino o admin) es quien
             // puede autorizar, igual que la asignación por distrito.
             nuevo.setEstado(EstadoVinculo.AUTORIZADO);
-            nuevo.setPuedeEditar(puedeEditar);
-            nuevo.setPuedeDocumentos(puedeDocumentos);
-            nuevo.setPuedeAgendar(puedeAgendar);
+            // OWASP: intersección con el vínculo del abogado destino en
+            // ESTE caso, salvo admin. El Principal autorizado no está
+            // limitado por sus flags (GuardaPermisosVinculo), así que su
+            // intersección es lo pedido.
+            boolean sinRecorte = esAdminActor || esPrincipal(vinculoAbogado);
+            nuevo.setPuedeEditar(puedeEditar && (sinRecorte
+                    || !Boolean.FALSE.equals(vinculoAbogado.getPuedeEditar())));
+            nuevo.setPuedeDocumentos(puedeDocumentos && (sinRecorte
+                    || !Boolean.FALSE.equals(vinculoAbogado.getPuedeDocumentos())));
+            nuevo.setPuedeAgendar(puedeAgendar && (sinRecorte
+                    || !Boolean.FALSE.equals(vinculoAbogado.getPuedeAgendar())));
             try {
                 vinculoCasoRepository.save(nuevo);
             } catch (DataIntegrityViolationException ex) {
@@ -407,6 +423,12 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
             vinculados++;
         }
         return vinculados;
+    }
+
+    private static boolean esPrincipal(Vinculo_Caso vc) {
+        return vc.getVinculo() != null && vc.getVinculo().getNombre() != null
+                && VinculoCaso_Repository.VINCULO_PRINCIPAL
+                        .equalsIgnoreCase(vc.getVinculo().getNombre().trim());
     }
 
     private static Alcance parsearAlcance(String alcance) {

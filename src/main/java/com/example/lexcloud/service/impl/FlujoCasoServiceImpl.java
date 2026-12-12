@@ -377,6 +377,13 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         if (request.propuestas() == null || request.propuestas().isEmpty()) {
             throw new IllegalArgumentException("Debe confirmar al menos una propuesta.");
         }
+        // OWASP: tope también en el servicio (el @Size del DTO solo actúa
+        // si el controlador valida): sin tope, una petición creaba
+        // agendas en masa.
+        if (request.propuestas().size() > 50) {
+            throw new IllegalArgumentException(
+                    "No se pueden confirmar más de 50 propuestas por petición.");
+        }
         contextoSeguridad.verificarAccesoACaso(idCaso);
         guardaPermisosVinculo.exigirPuedeAgendar(idCaso);
         Caso caso = cargarCaso(idCaso);
@@ -401,9 +408,14 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
             }
             PlazoEtapa plazo = plazoRepository.findById(item.idPlazo())
                     .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
-            if (plazo.getEtapa() == null || plazo.getEtapa().getFlujo() == null
-                    || !plazo.getEtapa().getFlujo().getId()
-                            .equals(casoFlujo.getFlujo().getId())) {
+            // OWASP: solo plazos de la etapa ACTUAL del caso (las
+            // propuestas que la UI ofrece son las de esa etapa). Antes
+            // bastaba que el plazo fuera de cualquier etapa del flujo:
+            // se podían agendar vencimientos de etapas futuras o ya
+            // superadas. 404 neutro, como el plazo de otro flujo.
+            if (plazo.getEtapa() == null || casoFlujo.getEtapaActual() == null
+                    || !plazo.getEtapa().getId()
+                            .equals(casoFlujo.getEtapaActual().getId())) {
                 throw new EntityNotFoundException("Recurso no encontrado");
             }
             Agenda agenda = crearAgendaVencimiento(caso, abogado, tipoVencimiento,

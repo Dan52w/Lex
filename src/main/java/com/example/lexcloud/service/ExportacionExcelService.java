@@ -66,6 +66,9 @@ public class ExportacionExcelService {
     /** Máximo de liquidaciones por petición de exportación. */
     public static final int MAX_LIQUIDACIONES_POR_EXPORTACION = 500;
 
+    /** OWASP: máximo de casos (filas) por exportación a Excel. */
+    public static final int MAX_CASOS_POR_EXPORTACION = 5000;
+
     private final Caso_Repository casoRepository;
     private final BaremoService baremoService;
     private final ContextoSeguridad contextoSeguridad;
@@ -170,6 +173,17 @@ public class ExportacionExcelService {
     @Transactional(readOnly = true)
     public byte[] exportarCasos() {
         List<Caso> casos = casosAlcanzables();
+        // OWASP: tope de filas con error claro. El libro se construye
+        // entero en memoria (XSSF): sin tope, exportar un alcance enorme
+        // (p. ej. el súper admin con todas las firmas) agotaba la
+        // memoria del contenedor. No se trunca en silencio: truncar
+        // entregaría un Excel incompleto que parece completo.
+        if (casos.size() > MAX_CASOS_POR_EXPORTACION) {
+            throw new IllegalStateException(
+                    "La exportación supera el máximo de " + MAX_CASOS_POR_EXPORTACION
+                            + " casos (" + casos.size() + " en tu alcance). "
+                            + "Reduce el alcance o pide la exportación por firma.");
+        }
         try (XSSFWorkbook libro = new XSSFWorkbook();
              ByteArrayOutputStream salida = new ByteArrayOutputStream()) {
             CellStyle cabecera = estiloCabecera(libro);

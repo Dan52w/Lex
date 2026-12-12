@@ -1,6 +1,7 @@
 package com.example.lexcloud.service.impl;
 
 import com.example.lexcloud.service.FileStorageService;
+import jakarta.annotation.PostConstruct;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ByteArrayResource;
@@ -83,6 +84,28 @@ public class FileStorageServiceImpl implements FileStorageService {
      */
     public FileStorageServiceImpl(RestTemplate restTemplate) {
         this.restTemplate = restTemplate;
+    }
+
+    /**
+     * OWASP: la URL del storage debe ser https al arranque (fail-fast).
+     * Por esa URL viajan la key de servicio en el header Authorization
+     * y los documentos de los casos: con http irían en claro. Un error
+     * de configuración (variable de entorno mal puesta) debe tumbar el
+     * arranque, no filtrar en silencio.
+     */
+    @PostConstruct
+    void validarUrlStorage() {
+        java.net.URI uri;
+        try {
+            uri = supabaseUrl == null ? null : java.net.URI.create(supabaseUrl.trim());
+        } catch (IllegalArgumentException e) {
+            uri = null;
+        }
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme())
+                || uri.getHost() == null) {
+            throw new IllegalStateException(
+                    "supabase.storage.url debe ser una URL https válida.");
+        }
     }
 
     /**
@@ -244,10 +267,17 @@ public class FileStorageServiceImpl implements FileStorageService {
             headers.set("Authorization", "Bearer " + supabaseKey.trim());
             headers.set("apikey", supabaseKey.trim());
 
-            // Fallback seguro si el cliente no envía Content-Type
+            // OWASP: si el cliente no declara Content-Type (o viene en
+            // blanco), se usa el esperado por la extensión ya validada,
+            // nunca application/octet-stream genérico ni el blanco tal
+            // cual (MediaType.parseMediaType fallaría o el storage
+            // serviría el archivo con un tipo ambiguo).
             String contentType = contentTypeDeclarado != null
-                    ? contentTypeDeclarado
-                    : "application/octet-stream";
+                    && !contentTypeDeclarado.isBlank()
+                    ? contentTypeDeclarado.trim()
+                    : CONTENT_TYPE_POR_EXTENSION.getOrDefault(
+                            extraerExtension(nombreOriginal != null ? nombreOriginal : ""),
+                            "application/octet-stream");
             headers.setContentType(MediaType.parseMediaType(contentType));
 
             HttpEntity<byte[]> entity = new HttpEntity<>(contenido, headers);

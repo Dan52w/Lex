@@ -239,6 +239,10 @@ public class ClienteServiceImpl implements ClienteService {
     @Override
     @Transactional
     public ClienteResponseDTO actualizar(Integer id, Integer idFirma, ClienteRequestDTO request) {
+        // OWASP: mismo rol que crear (admin o ABOGADO); la SECRETARIA
+        // recibía 403 al crear pero podía actualizar. Va primero: el
+        // 403 por rol no depende del cuerpo ni del recurso.
+        exigirPuedeCrearCliente();
         Validaciones.requerirId(id, "id");
         validarRequest(request);
         // P0-B2 + N11: idFirma opcional (URL, cuerpo o token), resuelta por
@@ -294,6 +298,9 @@ public class ClienteServiceImpl implements ClienteService {
     @Override
     @Transactional
     public void desactivarCliente(Integer id, Integer idFirma) {
+        // OWASP: mismo rol que crear (admin o ABOGADO); la SECRETARIA
+        // no desactiva clientes.
+        exigirPuedeCrearCliente();
         Validaciones.requerirId(id, "id");
         // P0-B2 + N11: idFirma opcional (antes requerida por query); se
         // resuelve por el método central. Solo el admin bootstrap llega a
@@ -334,7 +341,8 @@ public class ClienteServiceImpl implements ClienteService {
     }
 
     /**
-     * V15: quién puede crear clientes. Admin por flag {@code es_admin}
+     * V15 + OWASP: quién puede crear, actualizar o desactivar clientes
+     * (el mismo rol en las tres escrituras). Admin por flag {@code es_admin}
      * (cubre SUPER_ADMIN y ADMINISTRADOR, resuelto contra la BD como
      * el resto de guardas) o rol ABOGADO por nombre normalizado
      * (mayúsculas, sin espacios extremos, igual que la autoridad
@@ -350,7 +358,7 @@ public class ClienteServiceImpl implements ClienteService {
             return;
         }
         throw new SecurityException(
-                "Solo un administrador o un abogado puede crear clientes.");
+                "Solo un administrador o un abogado puede crear, actualizar o desactivar clientes.");
     }
 
     // =========================================================================

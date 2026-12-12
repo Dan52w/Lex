@@ -6,11 +6,13 @@ import com.example.lexcloud.dto.response.AgendaResponseDTO;
 import com.example.lexcloud.entidades.Abogado;
 import com.example.lexcloud.entidades.Agenda;
 import com.example.lexcloud.entidades.Caso;
+import com.example.lexcloud.entidades.EstadoVinculo;
 import com.example.lexcloud.entidades.Tipo_Agenda;
 import com.example.lexcloud.repositorios.Abogado_Repository;
 import com.example.lexcloud.repositorios.Agenda_Repository;
 import com.example.lexcloud.repositorios.Caso_Repository;
 import com.example.lexcloud.repositorios.TipoAgenda_Repository;
+import com.example.lexcloud.repositorios.VinculoCaso_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.service.AgendaService;
 import com.example.lexcloud.util.Paginacion;
@@ -38,6 +40,7 @@ public class AgendaServiceImpl implements AgendaService {
     private final AgendaMapper agendaMapper;
     private final ContextoSeguridad contextoSeguridad;
     private final GuardaPermisosVinculo guardaPermisosVinculo;
+    private final VinculoCaso_Repository vinculoCasoRepository;
 
     public AgendaServiceImpl(Caso_Repository casoRepository,
                              Abogado_Repository abogadoRepository,
@@ -45,7 +48,8 @@ public class AgendaServiceImpl implements AgendaService {
                              Agenda_Repository agendaRepository,
                              AgendaMapper agendaMapper,
                              ContextoSeguridad contextoSeguridad,
-                             GuardaPermisosVinculo guardaPermisosVinculo) {
+                             GuardaPermisosVinculo guardaPermisosVinculo,
+                             VinculoCaso_Repository vinculoCasoRepository) {
         this.casoRepository = casoRepository;
         this.abogadoRepository = abogadoRepository;
         this.tipoAgendaRepository = tipoAgendaRepository;
@@ -53,6 +57,7 @@ public class AgendaServiceImpl implements AgendaService {
         this.agendaMapper = agendaMapper;
         this.contextoSeguridad = contextoSeguridad;
         this.guardaPermisosVinculo = guardaPermisosVinculo;
+        this.vinculoCasoRepository = vinculoCasoRepository;
     }
 
     @Override
@@ -87,6 +92,7 @@ public class AgendaServiceImpl implements AgendaService {
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
         // A1: acceso por el helper central + abogado y persona activos.
         verificarAbogadoActivo(abogado);
+        verificarAbogadoVinculadoAlCaso(abogado, request.idCaso());
         agenda.setAbogado(abogado);
 
         Caso caso = casoRepository.findById(request.idCaso())
@@ -272,6 +278,7 @@ public class AgendaServiceImpl implements AgendaService {
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
         // A1: acceso por el helper central + abogado y persona activos.
         verificarAbogadoActivo(nuevoAbogado);
+        verificarAbogadoVinculadoAlCaso(nuevoAbogado, request.idCaso());
         Caso nuevoCaso = casoRepository.findById(request.idCaso())
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
         // A1: no se mueve una agenda a un caso inactivo.
@@ -369,6 +376,21 @@ public class AgendaServiceImpl implements AgendaService {
                 || !Boolean.TRUE.equals(abogado.getPersona().getActivo())
                 || !Boolean.TRUE.equals(abogado.getActivo())) {
             throw new IllegalArgumentException("El abogado no está activo.");
+        }
+    }
+
+    /**
+     * OWASP: el abogado destino de una agenda debe tener vínculo
+     * AUTORIZADO con el caso (sin excepción para admin: la agenda le
+     * muestra el caso en su listado, así que agendar a un colega sin
+     * vínculo le filtraría un caso al que no tiene acceso).
+     */
+    private void verificarAbogadoVinculadoAlCaso(Abogado abogado, Integer idCaso) {
+        if (abogado.getPersona() == null
+                || !vinculoCasoRepository.existsByPersonaFirma_IdAndCaso_IdAndEstado(
+                        abogado.getPersona().getId(), idCaso, EstadoVinculo.AUTORIZADO)) {
+            throw new SecurityException(
+                    "El abogado destino no tiene un vínculo autorizado con este caso.");
         }
     }
 

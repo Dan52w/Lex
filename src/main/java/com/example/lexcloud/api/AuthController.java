@@ -73,6 +73,20 @@ public class AuthController {
         // el correo se normaliza igual que en el registro (trim + minúsculas).
         String correo = BloqueoCuentaLoginService.normalizar(loginRequest.correo());
         if (correo != null && bloqueoCuentaService.estaBloqueada(correo)) {
+            // OWASP: el intento contra una cuenta bloqueada queda
+            // auditado, best-effort como el login fallido (un fallo de
+            // auditoría no debe convertir el 429 en un 500). Sin
+            // contraseña, nunca.
+            try {
+                auditoriaService.registrar(
+                        AuditoriaSeguridadService.ACCION_LOGIN_BLOQUEADO,
+                        "LOGIN", null, null,
+                        "Intento de inicio de sesión con la cuenta bloqueada: "
+                                + correo);
+            } catch (Exception e) {
+                log.warn("No se pudo auditar el login bloqueado: {}",
+                        e.getMessage());
+            }
             throw new DemasiadosIntentosException(
                     "Demasiados intentos fallidos de inicio de sesión. Intenta de nuevo más tarde.",
                     bloqueoCuentaService.segundosRestantes(correo));
@@ -80,9 +94,13 @@ public class AuthController {
 
         Authentication authentication;
         try {
+            // OWASP: se autentica con el correo NORMALIZADO (trim +
+            // minúsculas, igual que en el registro y en el bloqueo por
+            // cuenta): antes " Admin@X.com " no encontraba la cuenta
+            // registrada como "admin@x.com".
             authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(
-                            loginRequest.correo(), loginRequest.password()));
+                            correo, loginRequest.password()));
         } catch (AuthenticationException e) {
             // Cualquier fallo de autenticación (clave incorrecta, correo
             // inexistente o cuenta inactiva: el proveedor no los distingue)

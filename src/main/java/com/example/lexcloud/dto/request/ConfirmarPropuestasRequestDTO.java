@@ -3,6 +3,7 @@ package com.example.lexcloud.dto.request;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.List;
  */
 public record ConfirmarPropuestasRequestDTO(
         @NotEmpty(message = "Debe confirmar al menos una propuesta")
+        @Size(max = 50, message = "No se pueden confirmar más de 50 propuestas por petición")
         @Valid
         List<Item> propuestas
 ) {

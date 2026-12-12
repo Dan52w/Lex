@@ -9,6 +9,7 @@ import com.example.lexcloud.entidades.*;
 import com.example.lexcloud.repositorios.*;
 import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.service.AuditoriaSeguridadService;
+import com.example.lexcloud.service.FlujoCasoService;
 import com.example.lexcloud.service.HistorialCambioService;
 import com.example.lexcloud.service.VinculoCasoService;
 import com.example.lexcloud.util.Paginacion;
@@ -42,6 +43,7 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
     private final ContextoSeguridad contextoSeguridad;
     private final HistorialCambioService historialCambioService;
     private final AuditoriaSeguridadService auditoriaService;
+    private final FlujoCasoService flujoCasoService;
 
     /** Acción de auditoría V15 (VARCHAR(60), fail-closed). */
     private static final String ACCION_PERMISOS_VINCULO_ACTUALIZADOS =
@@ -56,7 +58,8 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
                                   VinculoCasoMapper vinculoCasoMapper,
                                   ContextoSeguridad contextoSeguridad,
                                   HistorialCambioService historialCambioService,
-                                  AuditoriaSeguridadService auditoriaService) {
+                                  AuditoriaSeguridadService auditoriaService,
+                                  FlujoCasoService flujoCasoService) {
         this.vinculoCasoRepository = vinculoCasoRepository;
         this.personaRepository = personaRepository;
         this.clienteRepository = clienteRepository;
@@ -67,6 +70,7 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
         this.contextoSeguridad = contextoSeguridad;
         this.historialCambioService = historialCambioService;
         this.auditoriaService = auditoriaService;
+        this.flujoCasoService = flujoCasoService;
     }
 
     @Override
@@ -343,6 +347,17 @@ public class VinculoCasoServiceImpl implements VinculoCasoService {
                 "Vínculo autorizado: vínculo " + vc.getId()
                         + " (persona " + vc.getPersonaFirma().getId()
                         + ", caso " + vc.getCaso().getId() + ").");
+        // Plazos de flujo: si el caso lo creó el administrador (no
+        // abogado), sus vencimientos automáticos quedaron pendientes
+        // sin Principal que los recibiera. Al autorizar al Principal
+        // se crean ahora (etapa actual + fechas registradas), con las
+        // reglas de la fase 2. Best-effort: no revierte la autorización.
+        if (vc.getVinculo() != null
+                && VinculoCaso_Repository.VINCULO_PRINCIPAL
+                        .equalsIgnoreCase(vc.getVinculo().getNombre())) {
+            flujoCasoService.alAutorizarPrincipal(
+                    vc.getCaso(), contextoSeguridad.idPersonaAutenticada());
+        }
     }
 
     @Override

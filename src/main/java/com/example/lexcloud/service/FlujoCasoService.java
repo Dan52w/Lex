@@ -79,4 +79,16 @@ public interface FlujoCasoService {
      * edición. Best-effort: un fallo aquí no revierte la actualización.
      */
     void alActualizarFechasCaso(Caso caso, Integer idPersonaActor);
+
+    /**
+     * Tras autorizar el vínculo Principal de un abogado en un caso que
+     * ya tiene flujo: crea los plazos automáticos pendientes de la
+     * etapa actual y de las fechas ya registradas (caducidad
+     * incluida), con las reglas de la fase 2 (sin duplicados, los
+     * descartados no resucitan, interruptor de la firma, aviso al
+     * Principal). Cubre el caso creado por el administrador, que no
+     * es abogado y por eso no recibió agendas al radicar. Sin guardas
+     * propias: el llamador ya validó la autorización. Best-effort.
+     */
+    void alAutorizarPrincipal(Caso caso, Integer idPersonaActor);
 }

@@ -238,7 +238,7 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         return casoFlujoRepository.findByCaso_Id(idCaso)
                 .map(cf -> construirDTO(caso, cf, null))
                 .orElseGet(() -> new FlujoCasoResponseDTO(
-                        false, null, null, List.of(), List.of(), List.of(), false));
+                        false, null, null, List.of(), List.of(), List.of(), false, false));
     }
 
     @Override
@@ -538,7 +538,7 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         Optional<CasoFlujo> casoFlujo = casoFlujoRepository.findByCaso_Id(idCaso);
         if (casoFlujo.isEmpty()) {
             return new FlujoCasoResponseDTO(
-                    false, null, null, List.of(), List.of(), List.of(), false);
+                    false, null, null, List.of(), List.of(), List.of(), false, false);
         }
         // Con caducidad de todo el flujo: registrar el hecho/notificación
         // temprano agenda la caducidad aunque su etapa aún no sea la actual.
@@ -556,6 +556,19 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         } catch (RuntimeException e) {
             log.warn("Caso {}: no se pudieron crear plazos automáticos tras "
                     + "actualizar fechas: {}", caso.getId(), e.getMessage());
+        }
+    }
+
+    @Override
+    @Transactional
+    public void alAutorizarPrincipal(Caso caso, Integer idPersonaActor) {
+        try {
+            casoFlujoRepository.findByCaso_Id(caso.getId())
+                    .ifPresent(cf -> crearPlazosAutomaticos(
+                            caso, cf, idPersonaActor, true));
+        } catch (RuntimeException e) {
+            log.warn("Caso {}: no se pudieron crear plazos automáticos tras "
+                    + "autorizar al Principal: {}", caso.getId(), e.getMessage());
         }
     }
 
@@ -591,29 +604,8 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                     && Boolean.FALSE.equals(caso.getFirma().getCrearPlazosAutomaticos())) {
                 return List.of();
             }
-            Map<Integer, PlazoEtapa> candidatos = new LinkedHashMap<>();
-            for (PlazoEtapa plazo : plazoRepository
-                    .findByEtapa_IdOrderByIdAsc(casoFlujo.getEtapaActual().getId())) {
-                if (fechaSugerida(plazo, caso, casoFlujo) != null) {
-                    candidatos.put(plazo.getId(), plazo);
-                }
-            }
-            if (incluirCaducidadTodoFlujo) {
-                for (PlazoEtapa plazo : plazoRepository
-                        .findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(
-                                casoFlujo.getFlujo().getId())) {
-                    if (fechaSugerida(plazo, caso, casoFlujo) != null) {
-                        candidatos.putIfAbsent(plazo.getId(), plazo);
-                    }
-                }
-            }
-            List<PlazoEtapa> porCrear = candidatos.values().stream()
-                    .filter(plazo -> agendaRepository
-                            .findByCaso_IdAndIdPlazoEtapa(caso.getId(), plazo.getId())
-                            .isEmpty())
-                    .filter(plazo -> !plazoDescartadoRepository
-                            .existsByCaso_IdAndPlazoEtapa_Id(caso.getId(), plazo.getId()))
-                    .toList();
+            List<PlazoEtapa> porCrear = plazosPendientes(
+                    caso, casoFlujo, incluirCaducidadTodoFlujo);
             if (porCrear.isEmpty()) {
                 return List.of();
             }
@@ -634,13 +626,20 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                     : abogado.get().getPersona() != null
                             ? abogado.get().getPersona().getId() : null;
             if (idHistorial != null) {
-                registrarHistorial(caso, idHistorial,
-                        "Vencimientos automáticos del flujo creados: "
-                                + creadas.size() + " agenda(s) para "
-                                + nombrePersona(abogado.get().getPersona()) + " ("
-                                + String.join("; ", porCrear.stream()
-                                        .map(PlazoEtapa::getNombre).toList())
-                                + ").");
+                try {
+                    registrarHistorial(caso, idHistorial,
+                            "Vencimientos automáticos del flujo creados: "
+                                    + creadas.size() + " agenda(s) para "
+                                    + nombrePersona(abogado.get().getPersona()) + " ("
+                                    + String.join("; ", porCrear.stream()
+                                            .map(PlazoEtapa::getNombre).toList())
+                                    + ").");
+                } catch (RuntimeException e) {
+                    // El historial no debe impedir el aviso al Principal:
+                    // las agendas ya están creadas.
+                    log.warn("Caso {}: historial de plazos automáticos no "
+                            + "registrado: {}", caso.getId(), e.getMessage());
+                }
             }
             notificarPlazosCreados(caso, abogado.get(), porCrear, creadas);
             return creadas;
@@ -649,6 +648,72 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                     caso.getId(), e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * Plazos plantilla calculables aún sin agenda ni tombstone: los de
+     * la etapa actual y, si se pide, la caducidad de todo el flujo.
+     * Misma selección que crea el motor automático; también alimenta
+     * el aviso «plazos pendientes sin Principal» del DTO.
+     */
+    private List<PlazoEtapa> plazosPendientes(Caso caso, CasoFlujo casoFlujo,
+                                              boolean incluirCaducidadTodoFlujo) {
+        Map<Integer, PlazoEtapa> candidatos = new LinkedHashMap<>();
+        for (PlazoEtapa plazo : plazoRepository
+                .findByEtapa_IdOrderByIdAsc(casoFlujo.getEtapaActual().getId())) {
+            if (fechaSugerida(plazo, caso, casoFlujo) != null) {
+                candidatos.put(plazo.getId(), plazo);
+            }
+        }
+        if (incluirCaducidadTodoFlujo) {
+            for (PlazoEtapa plazo : plazoRepository
+                    .findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(
+                            casoFlujo.getFlujo().getId())) {
+                if (fechaSugerida(plazo, caso, casoFlujo) != null) {
+                    candidatos.putIfAbsent(plazo.getId(), plazo);
+                }
+            }
+        }
+        return candidatos.values().stream()
+                .filter(plazo -> agendaRepository
+                        .findByCaso_IdAndIdPlazoEtapa(caso.getId(), plazo.getId())
+                        .isEmpty())
+                .filter(plazo -> !plazoDescartadoRepository
+                        .existsByCaso_IdAndPlazoEtapa_Id(caso.getId(), plazo.getId()))
+                .toList();
+    }
+
+    /**
+     * Hay plazos automáticos calculables sin agendar y el caso no
+     * tiene abogado Principal autorizado que los reciba (típico: lo
+     * creó el administrador). Con el interruptor de la firma apagado
+     * no hay pendientes automáticos: todo es propuesta manual.
+     */
+    private boolean plazosPendientesSinPrincipal(Caso caso, CasoFlujo casoFlujo) {
+        if (caso.getFirma() != null
+                && Boolean.FALSE.equals(caso.getFirma().getCrearPlazosAutomaticos())) {
+            return false;
+        }
+        if (principalAbogadoActivo(caso).isPresent()) {
+            return false;
+        }
+        return !plazosPendientes(caso, casoFlujo, true).isEmpty();
+    }
+
+    /** Principal autorizado del caso que además es abogado activo de la firma. */
+    private Optional<Abogado> principalAbogadoActivo(Caso caso) {
+        for (Vinculo_Caso principal : vinculoCasoRepository.findPrincipalesDelCaso(
+                caso.getId(), EstadoVinculo.AUTORIZADO,
+                VinculoCaso_Repository.VINCULO_PRINCIPAL)) {
+            if (principal.getPersonaFirma() != null) {
+                Optional<Abogado> abogado = abogadoActivoDePersona(
+                        principal.getPersonaFirma().getId(), caso);
+                if (abogado.isPresent()) {
+                    return abogado;
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     /**
@@ -728,7 +793,8 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 checklist,
                 transiciones,
                 propuestasDeEtapa(caso, casoFlujo),
-                incompleto);
+                incompleto,
+                plazosPendientesSinPrincipal(caso, casoFlujo));
     }
 
     private List<FlujoCasoResponseDTO.ChecklistItemDTO> checklistDeEtapa(Caso caso, EtapaFlujo etapa) {
@@ -907,17 +973,9 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
      */
     private Optional<Abogado> resolverAbogadoVencimientos(Caso caso,
                                                           Integer idPersonaRespaldo) {
-        List<Vinculo_Caso> principales = vinculoCasoRepository.findPrincipalesDelCaso(
-                caso.getId(), EstadoVinculo.AUTORIZADO,
-                VinculoCaso_Repository.VINCULO_PRINCIPAL);
-        for (Vinculo_Caso principal : principales) {
-            if (principal.getPersonaFirma() != null) {
-                Optional<Abogado> abogado = abogadoActivoDePersona(
-                        principal.getPersonaFirma().getId(), caso);
-                if (abogado.isPresent()) {
-                    return abogado;
-                }
-            }
+        Optional<Abogado> principal = principalAbogadoActivo(caso);
+        if (principal.isPresent()) {
+            return principal;
         }
         Integer respaldo = idPersonaRespaldo != null ? idPersonaRespaldo
                 : contextoSeguridad.idPersonaAutenticada();

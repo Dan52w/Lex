@@ -47,6 +47,8 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -256,6 +258,65 @@ class PlazosAutomaticosTest {
         // 5 días hábiles desde el viernes 2026-12-11 → 2026-12-18 17:00.
         assertEquals(LocalDate.of(2026, 12, 18),
                 captor.getValue().getFechaExp().toLocalDate());
+    }
+
+    @Test
+    void alAutorizarPrincipalCreaPlazosPendientesDeLaEtapaActual() {
+        // Caso creado por el administrador: etapa actual con plazo
+        // calculable y ningún Principal abogado todavía.
+        PlazoEtapa correccion = plazoEntrada(502, demanda);
+        when(plazoRepository.findByEtapa_IdOrderByIdAsc(12))
+                .thenReturn(List.of(correccion));
+        when(plazoRepository.findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(1))
+                .thenReturn(List.of());
+        // Al autorizar, el Principal (persona 7) ya es abogado activo.
+        com.example.lexcloud.entidades.Vinculo_Caso principal =
+                new com.example.lexcloud.entidades.Vinculo_Caso();
+        principal.setPersonaFirma(persona(7));
+        when(vinculoCasoRepository.findPrincipalesDelCaso(any(), any(), any()))
+                .thenReturn(List.of(principal));
+
+        servicio.alAutorizarPrincipal(caso, 3);
+
+        ArgumentCaptor<Agenda> captor = ArgumentCaptor.forClass(Agenda.class);
+        verify(agendaRepository).save(captor.capture());
+        assertEquals(502, captor.getValue().getIdPlazoEtapa());
+        assertEquals(70, captor.getValue().getAbogado().getId());
+        verify(notificacionService).notificar(eq(7),
+                eq(NotificacionService.TIPO_PLAZO_FLUJO_CREADO),
+                any(), any(), eq(100));
+    }
+
+    @Test
+    void dtoAvisaPlazosPendientesSinPrincipal() {
+        PlazoEtapa correccion = plazoEntrada(502, demanda);
+        when(plazoRepository.findByEtapa_IdOrderByIdAsc(12))
+                .thenReturn(List.of(correccion));
+        when(plazoRepository.findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(1))
+                .thenReturn(List.of());
+
+        // Sin Principal abogado: aviso visible, nada silencioso.
+        assertTrue(servicio.obtenerFlujoCaso(100).plazosPendientesSinPrincipal());
+
+        // Con Principal abogado autorizado: ya no hay pendientes por eso.
+        com.example.lexcloud.entidades.Vinculo_Caso principal =
+                new com.example.lexcloud.entidades.Vinculo_Caso();
+        principal.setPersonaFirma(persona(7));
+        when(vinculoCasoRepository.findPrincipalesDelCaso(any(), any(), any()))
+                .thenReturn(List.of(principal));
+        assertFalse(servicio.obtenerFlujoCaso(100).plazosPendientesSinPrincipal());
+    }
+
+    private PlazoEtapa plazoEntrada(int id, EtapaFlujo etapa) {
+        PlazoEtapa plazo = new PlazoEtapa();
+        plazo.setId(id);
+        plazo.setEtapa(etapa);
+        plazo.setNombre("Corrección");
+        plazo.setCantidad(3);
+        plazo.setTipoTermino(TipoTermino.HABIL);
+        plazo.setEvento(EventoPlazo.ENTRADA_ETAPA);
+        plazo.setEsCaducidad(false);
+        return plazo;
     }
 
     private EtapaFlujo etapa(int id, String clave, int orden) {

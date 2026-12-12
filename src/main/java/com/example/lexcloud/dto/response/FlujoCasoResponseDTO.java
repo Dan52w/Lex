@@ -8,6 +8,10 @@ import java.util.List;
  * asignar/cambiar etapa). Sin flujo asignado: {@code asignado=false} y el
  * resto null/vacío (casos anteriores a V16; no se inventa etapa).
  * {@code checklistIncompleto} es solo aviso: nunca bloquea el avance.
+ * {@code plazosPendientesSinPrincipal}: hay plazos automáticos
+ * calculables sin agendar porque el caso aún no tiene abogado
+ * Principal autorizado (p. ej. lo creó el administrador); al
+ * autorizar al Principal se crean solos. Nunca silencioso.
  */
 public record FlujoCasoResponseDTO(
         boolean asignado,
@@ -16,7 +20,8 @@ public record FlujoCasoResponseDTO(
         List<ChecklistItemDTO> checklist,
         List<TransicionDTO> transiciones,
         List<PropuestaDTO> propuestas,
-        boolean checklistIncompleto
+        boolean checklistIncompleto,
+        boolean plazosPendientesSinPrincipal
 ) {
     public record ChecklistItemDTO(
             Integer idItem,

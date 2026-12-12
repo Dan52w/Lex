@@ -22,11 +22,18 @@ COPY src src
 RUN cp src/main/resources/application.properties.example src/main/resources/application.properties
 RUN ./gradlew build -x test --no-daemon
 
-# Etapa 2: Imagen de ejecución con Java 25
-FROM eclipse-temurin:25-jdk-jammy
+# Etapa 2: Imagen de ejecución — JRE (sin compilador ni herramientas del JDK:
+# menos disco y menos memoria nativa residente que el JDK completo)
+FROM eclipse-temurin:25-jre-jammy
 WORKDIR /app
 # Copiamos el jar generado
 COPY --from=build /app/build/libs/*.jar app.jar
 EXPOSE 8080
-# Mantenemos el límite de memoria para Render
-ENTRYPOINT ["java", "-Xmx300m", "-jar", "app.jar"]
+# Render free = 512 MB totales de contenedor. El heap no es todo: metaspace,
+# code cache, stacks de hilos y memoria directa/nativa también cuentan, y con
+# solo -Xmx300m la instancia murió por OOM (2026-12-11). Límites completos:
+# heap 256 + metaspace 128 + code cache 64 + directa 64 + stacks 512k/hilo,
+# SerialGC (menos hilos y overhead que G1 en contenedores pequeños) y
+# MALLOC_ARENA_MAX=2 para que glibc no multiplique arenas por hilo.
+ENV MALLOC_ARENA_MAX=2
+ENTRYPOINT ["java", "-Xms64m", "-Xmx256m", "-XX:MaxMetaspaceSize=128m", "-XX:ReservedCodeCacheSize=64m", "-Xss512k", "-XX:+UseSerialGC", "-XX:MaxDirectMemorySize=64m", "-jar", "app.jar"]

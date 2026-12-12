@@ -20,6 +20,12 @@ import jakarta.validation.constraints.Size;
  * <p>{@code fuente} y {@code tamanoFuente} son la tipografía del
  * .docx generado: lista blanca y rango 9-16 validados en el servicio
  * (fuera = 400). Null = Calibri 11 al crear, conservar al editar.</p>
+ *
+ * <p>{@code idTipoCaso} (flujos fase 3, V19) etiqueta la plantilla con
+ * una rama: al generar desde un caso de esa rama se ofrece primero con
+ * {@code recomendada=true}. Null = sin etiqueta (todas las ramas) al
+ * crear y conservar al editar; {@code 0} al editar quita la etiqueta.
+ * Un id que no exista = 400.</p>
  */
 public record PlantillaRequestDTO(
         @NotBlank(message = "El nombre de la plantilla es obligatorio")
@@ -35,5 +41,6 @@ public record PlantillaRequestDTO(
         String alcance,
         @Size(max = 60, message = "La fuente no debe superar los 60 caracteres")
         String fuente,
-        Integer tamanoFuente) {
+        Integer tamanoFuente,
+        Integer idTipoCaso) {
 }

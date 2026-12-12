@@ -13,4 +13,7 @@ public interface PlazoEtapa_Repository extends JpaRepository<PlazoEtapa, Integer
 
     /** Plazos de caducidad/prescripción de todo el flujo (al crear el caso). */
     List<PlazoEtapa> findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(Integer idFlujo);
+
+    /** Editor de flujos (fase 3) y fechas disparadoras: plazos de todo un flujo. */
+    List<PlazoEtapa> findByEtapa_Flujo_IdOrderByIdAsc(Integer idFlujo);
 }

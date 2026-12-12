@@ -24,6 +24,10 @@ public interface AgendaMapper {
     AgendaResponseDTO toResponse(Agenda agenda);
 
     @Mapping(target = "id", ignore = true)
+    // V18: el origen FLUJO solo lo pone el motor de plazos; una agenda
+    // creada por la API nace MANUAL (defecto de la entidad).
+    @Mapping(target = "origen", ignore = true)
+    @Mapping(target = "idPlazoEtapa", ignore = true)
     @Mapping(target = "abogado", ignore = true)
     @Mapping(target = "tipo_Agenda", ignore = true)
     @Mapping(target = "caso", ignore = true)

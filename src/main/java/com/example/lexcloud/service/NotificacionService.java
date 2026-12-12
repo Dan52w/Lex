@@ -64,6 +64,12 @@ public interface NotificacionService {
      * (idCaso null): el evento es de la asignación, no de un caso.
      */
     String TIPO_ASIGNACION_APOYO = "ASIGNACION_APOYO";
+    /**
+     * Plazos automáticos de flujo creados (fase 2, V18): al entrar a una
+     * etapa o registrar la fecha disparadora se agendaron vencimientos
+     * y se avisa al abogado Principal del caso.
+     */
+    String TIPO_PLAZO_FLUJO_CREADO = "PLAZO_FLUJO_CREADO";
 
     /** Tipos aceptados por {@link #notificar}. Fuera de esta lista: 400. */
     Set<String> TIPOS_VALIDOS = Set.of(
@@ -71,7 +77,8 @@ public interface NotificacionService {
             TIPO_CAMBIO_ESTADO_CASO,
             TIPO_ASIGNACION_DISTRITO,
             TIPO_VENCIMIENTO_AGENDA,
-            TIPO_ASIGNACION_APOYO);
+            TIPO_ASIGNACION_APOYO,
+            TIPO_PLAZO_FLUJO_CREADO);
 
     /** Longitud máxima del título (columna VARCHAR(200)). */
     int TITULO_MAXIMO = 200;

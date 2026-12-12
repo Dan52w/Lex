@@ -187,4 +187,12 @@ public interface Agenda_Repository extends JpaRepository<Agenda, Integer> {
 
     boolean existsByAbogado_IdAndFechaExpAndActivaTrueAndIdNot(
             Integer abogadoId, LocalDateTime fechaExp, Integer id);
+
+    /**
+     * Flujos fase 2 (V18): agendas nacidas de un plazo plantilla en un
+     * caso (activas e inactivas). La activa impide duplicar el plazo
+     * automático; una inactiva significa que el abogado lo desactivó y
+     * no debe resucitar solo.
+     */
+    List<Agenda> findByCaso_IdAndIdPlazoEtapa(Integer idCaso, Integer idPlazoEtapa);
 }

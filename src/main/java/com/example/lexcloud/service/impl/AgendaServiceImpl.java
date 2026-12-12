@@ -7,10 +7,14 @@ import com.example.lexcloud.entidades.Abogado;
 import com.example.lexcloud.entidades.Agenda;
 import com.example.lexcloud.entidades.Caso;
 import com.example.lexcloud.entidades.EstadoVinculo;
+import com.example.lexcloud.entidades.PlazoFlujoDescartado;
 import com.example.lexcloud.entidades.Tipo_Agenda;
 import com.example.lexcloud.repositorios.Abogado_Repository;
 import com.example.lexcloud.repositorios.Agenda_Repository;
 import com.example.lexcloud.repositorios.Caso_Repository;
+import com.example.lexcloud.repositorios.Persona_Repository;
+import com.example.lexcloud.repositorios.PlazoEtapa_Repository;
+import com.example.lexcloud.repositorios.PlazoFlujoDescartado_Repository;
 import com.example.lexcloud.repositorios.TipoAgenda_Repository;
 import com.example.lexcloud.repositorios.VinculoCaso_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
@@ -22,6 +26,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
@@ -41,6 +46,9 @@ public class AgendaServiceImpl implements AgendaService {
     private final ContextoSeguridad contextoSeguridad;
     private final GuardaPermisosVinculo guardaPermisosVinculo;
     private final VinculoCaso_Repository vinculoCasoRepository;
+    private final PlazoFlujoDescartado_Repository plazoDescartadoRepository;
+    private final PlazoEtapa_Repository plazoEtapaRepository;
+    private final Persona_Repository personaRepository;
 
     public AgendaServiceImpl(Caso_Repository casoRepository,
                              Abogado_Repository abogadoRepository,
@@ -49,7 +57,10 @@ public class AgendaServiceImpl implements AgendaService {
                              AgendaMapper agendaMapper,
                              ContextoSeguridad contextoSeguridad,
                              GuardaPermisosVinculo guardaPermisosVinculo,
-                             VinculoCaso_Repository vinculoCasoRepository) {
+                             VinculoCaso_Repository vinculoCasoRepository,
+                             PlazoFlujoDescartado_Repository plazoDescartadoRepository,
+                             PlazoEtapa_Repository plazoEtapaRepository,
+                             Persona_Repository personaRepository) {
         this.casoRepository = casoRepository;
         this.abogadoRepository = abogadoRepository;
         this.tipoAgendaRepository = tipoAgendaRepository;
@@ -58,6 +69,9 @@ public class AgendaServiceImpl implements AgendaService {
         this.contextoSeguridad = contextoSeguridad;
         this.guardaPermisosVinculo = guardaPermisosVinculo;
         this.vinculoCasoRepository = vinculoCasoRepository;
+        this.plazoDescartadoRepository = plazoDescartadoRepository;
+        this.plazoEtapaRepository = plazoEtapaRepository;
+        this.personaRepository = personaRepository;
     }
 
     @Override
@@ -286,6 +300,16 @@ public class AgendaServiceImpl implements AgendaService {
         Tipo_Agenda nuevoTipoAgenda = tipoAgendaRepository.findById(request.idTipoAgenda())
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
 
+        // Flujos fase 2 (V18): si una agenda de flujo se mueve a otro
+        // caso, en el caso origen queda tombstone (no resucita sola) y
+        // la agenda pasa a MANUAL sin plazo plantilla en el destino.
+        if ("FLUJO".equals(oldAgenda.getOrigen())
+                && oldAgenda.getIdPlazoEtapa() != null
+                && !request.idCaso().equals(oldAgenda.getCaso().getId())) {
+            registrarTombstone(oldAgenda.getCaso(), oldAgenda.getIdPlazoEtapa());
+            oldAgenda.setOrigen("MANUAL");
+            oldAgenda.setIdPlazoEtapa(null);
+        }
         oldAgenda.setAbogado(nuevoAbogado);
         oldAgenda.setCaso(nuevoCaso);
         oldAgenda.setTipo_Agenda(nuevoTipoAgenda);
@@ -307,6 +331,9 @@ public class AgendaServiceImpl implements AgendaService {
         }
         if (request.activa() != null) {
             oldAgenda.setActiva(request.activa());
+            if (Boolean.FALSE.equals(request.activa())) {
+                registrarTombstoneSiEsDeFlujo(oldAgenda);
+            }
         }
 
         // A7: sin doble reserva del mismo abogado en la misma fecha/hora,
@@ -331,8 +358,35 @@ public class AgendaServiceImpl implements AgendaService {
         // V15: desactivar es editar la agenda: misma guarda puede_agendar.
         guardaPermisosVinculo.exigirPuedeAgendar(agenda.getCaso().getId());
         agenda.setActiva(false);
+        // Flujos fase 2 (V18): borrar una agenda de flujo deja tombstone
+        // para que el motor automático no la resucite.
+        registrarTombstoneSiEsDeFlujo(agenda);
 
         agendaRepository.save(agenda);
+    }
+
+    private void registrarTombstoneSiEsDeFlujo(Agenda agenda) {
+        if ("FLUJO".equals(agenda.getOrigen())
+                && agenda.getIdPlazoEtapa() != null && agenda.getCaso() != null) {
+            registrarTombstone(agenda.getCaso(), agenda.getIdPlazoEtapa());
+        }
+    }
+
+    private void registrarTombstone(Caso caso, Integer idPlazoEtapa) {
+        if (plazoDescartadoRepository
+                .existsByCaso_IdAndPlazoEtapa_Id(caso.getId(), idPlazoEtapa)) {
+            return;
+        }
+        plazoEtapaRepository.findById(idPlazoEtapa).ifPresent(plazo -> {
+            PlazoFlujoDescartado tombstone = new PlazoFlujoDescartado();
+            tombstone.setCaso(caso);
+            tombstone.setPlazoEtapa(plazo);
+            tombstone.setDescartadoPor(personaRepository
+                    .findById(contextoSeguridad.idPersonaAutenticada())
+                    .orElse(null));
+            tombstone.setDescartadoEn(OffsetDateTime.now(ZONA_BOGOTA));
+            plazoDescartadoRepository.save(tombstone);
+        });
     }
 
 

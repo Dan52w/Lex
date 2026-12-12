@@ -11,5 +11,9 @@ public record AgendaResponseDTO(Integer id,
                                 Integer idCaso,
                                 String nombreCaso,
                                 String descripcion,
-                                LocalDateTime fechaExp) {
+                                LocalDateTime fechaExp,
+                                // Flujos fase 2 (V18): MANUAL o FLUJO, y el
+                                // plazo plantilla del que nació (si aplica).
+                                String origen,
+                                Integer idPlazoEtapa) {
 }

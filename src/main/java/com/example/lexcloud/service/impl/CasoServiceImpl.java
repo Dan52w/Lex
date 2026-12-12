@@ -316,11 +316,27 @@ public class CasoServiceImpl implements CasoService {
             oldCaso.setFecha_Inicio(request.fecha_Inicio());
         }
         // V16: fechas de caducidad actualizables; null = sin cambio.
-        if (request.fechaHecho() != null) {
+        boolean fechasDisparadorasNuevas = false;
+        if (request.fechaHecho() != null
+                && !request.fechaHecho().equals(oldCaso.getFechaHecho())) {
             oldCaso.setFechaHecho(request.fechaHecho());
+            fechasDisparadorasNuevas = true;
         }
-        if (request.fechaNotificacion() != null) {
+        if (request.fechaNotificacion() != null
+                && !request.fechaNotificacion().equals(oldCaso.getFechaNotificacion())) {
             oldCaso.setFechaNotificacion(request.fechaNotificacion());
+            fechasDisparadorasNuevas = true;
+        }
+        // Flujos fase 2 (V18): audiencia/ejecutoria disparan sus plazos.
+        if (request.fechaAudiencia() != null
+                && !request.fechaAudiencia().equals(oldCaso.getFechaAudiencia())) {
+            oldCaso.setFechaAudiencia(request.fechaAudiencia());
+            fechasDisparadorasNuevas = true;
+        }
+        if (request.fechaEjecutoria() != null
+                && !request.fechaEjecutoria().equals(oldCaso.getFechaEjecutoria())) {
+            oldCaso.setFechaEjecutoria(request.fechaEjecutoria());
+            fechasDisparadorasNuevas = true;
         }
 
         if (request.idEstado() != null) {
@@ -396,6 +412,13 @@ public class CasoServiceImpl implements CasoService {
             notificarCambioEstado(casoActualizado,
                     "El caso «" + tituloCaso + "» cambió de estado",
                     "El caso «" + tituloCaso + "» pasó de «" + estadoAnterior + "» a «" + estadoNuevo + "».");
+        }
+        // Flujos fase 2 (V18): registrar una fecha disparadora por esta
+        // vía crea las agendas automáticas de sus plazos (best-effort,
+        // misma transacción; el motor no revierte la actualización).
+        if (fechasDisparadorasNuevas) {
+            flujoCasoService.alActualizarFechasCaso(
+                    casoActualizado, contextoSeguridad.idPersonaAutenticada());
         }
         return enriquecerConFlujo(casoActualizado);
     }
@@ -1305,6 +1328,7 @@ public class CasoServiceImpl implements CasoService {
                 casoFlujo.getEtapaActual() != null
                         ? casoFlujo.getEtapaActual().getNombre() : null,
                 casoFlujo.getFlujo() != null ? casoFlujo.getFlujo().getNombre() : null,
-                dto.fechaHecho(), dto.fechaNotificacion());
+                dto.fechaHecho(), dto.fechaNotificacion(),
+                dto.fechaAudiencia(), dto.fechaEjecutoria());
     }
 }

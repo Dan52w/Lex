@@ -38,8 +38,11 @@ public record FlujoCasoResponseDTO(
     /**
      * Plazo típico de la etapa actual propuesto como agenda de
      * vencimiento. {@code fechaSugerida} null cuando el evento no se
-     * puede fechar (AUDIENCIA, EJECUTORIA, MANUAL o falta la fecha del
-     * caso): el abogado la fija al confirmar.
+     * puede fechar (MANUAL o falta la fecha disparadora en el caso):
+     * el abogado la fija al confirmar. {@code agendada} = ya existe
+     * agenda activa de este plazo en el caso (automática o confirmada;
+     * fase 2). {@code descartada} = el abogado desactivó su agenda de
+     * flujo y el motor automático no la recrea (tombstone, V18).
      */
     public record PropuestaDTO(
             Integer idPlazo,
@@ -49,6 +52,8 @@ public record FlujoCasoResponseDTO(
             String evento,
             Boolean esCaducidad,
             LocalDateTime fechaSugerida,
-            String descripcion
+            String descripcion,
+            Boolean agendada,
+            Boolean descartada
     ) {}
 }

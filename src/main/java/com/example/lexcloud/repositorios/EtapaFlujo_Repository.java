@@ -14,4 +14,6 @@ public interface EtapaFlujo_Repository extends JpaRepository<EtapaFlujo, Integer
 
     /** Primera etapa del flujo (menor orden): donde nace el caso. */
     Optional<EtapaFlujo> findFirstByFlujo_IdOrderByOrdenAsc(Integer idFlujo);
+
+    long countByFlujo_Id(Integer idFlujo);
 }

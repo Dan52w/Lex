@@ -82,6 +82,7 @@ class FlujoCasoServiceImplTest {
     private Abogado_Repository abogadoRepository;
     private Agenda_Repository agendaRepository;
     private TipoAgenda_Repository tipoAgendaRepository;
+    private VinculoCaso_Repository vinculoCasoRepository;
     private ContextoSeguridad contexto;
     private FlujoCasoServiceImpl servicio;
 
@@ -99,17 +100,29 @@ class FlujoCasoServiceImplTest {
         abogadoRepository = mock(Abogado_Repository.class);
         agendaRepository = mock(Agenda_Repository.class);
         tipoAgendaRepository = mock(TipoAgenda_Repository.class);
+        vinculoCasoRepository = mock(VinculoCaso_Repository.class);
         contexto = mock(ContextoSeguridad.class);
+        // Fase 2: el motor de plazos automáticos consulta estas listas;
+        // por defecto vacías (cada test siembra lo suyo).
+        when(plazoRepository.findByEtapa_IdOrderByIdAsc(any())).thenReturn(List.of());
+        when(plazoRepository.findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(any()))
+                .thenReturn(List.of());
+        when(agendaRepository.findByCaso_IdAndIdPlazoEtapa(any(), any()))
+                .thenReturn(List.of());
+        when(vinculoCasoRepository.findPrincipalesDelCaso(any(), any(), any()))
+                .thenReturn(List.of());
         servicio = new FlujoCasoServiceImpl(
                 flujoRepository, etapaRepository, transicionRepository,
                 checklistEtapaRepository, plazoRepository, casoFlujoRepository,
                 casoChecklistRepository, casoRepository, personaRepository,
                 abogadoRepository, agendaRepository, tipoAgendaRepository,
-                mock(VinculoCaso_Repository.class),
+                vinculoCasoRepository,
                 mock(HistorialCambio_Repository.class),
                 mock(com.example.lexcloud.repositorios.SubtipoCaso_Repository.class),
                 contexto, mock(GuardaPermisosVinculo.class),
-                mock(AuditoriaSeguridadService.class));
+                mock(AuditoriaSeguridadService.class),
+                mock(com.example.lexcloud.repositorios.PlazoFlujoDescartado_Repository.class),
+                mock(com.example.lexcloud.service.NotificacionService.class));
         when(contexto.idPersonaAutenticada()).thenReturn(7);
         when(personaRepository.findById(7)).thenReturn(Optional.of(persona(7)));
     }

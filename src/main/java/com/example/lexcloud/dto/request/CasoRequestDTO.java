@@ -44,5 +44,11 @@ public record CasoRequestDTO(
         // prescripción. OPCIONALES; en PUT null = sin cambio.
         // fechaNotificacion ya incluye el +2 de notificación electrónica.
         LocalDate fechaHecho,
-        LocalDate fechaNotificacion
+        LocalDate fechaNotificacion,
+        // Flujos fase 2 (V18): fechas disparadoras de plazos AUDIENCIA y
+        // EJECUTORIA. OPCIONALES; en PUT null = sin cambio. Registrarlas
+        // (aquí o en PUT /api/casos/{id}/flujo/fechas) crea las agendas
+        // automáticas de esos plazos si la firma las tiene activas.
+        LocalDate fechaAudiencia,
+        LocalDate fechaEjecutoria
 ) {}

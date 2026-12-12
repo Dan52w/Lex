@@ -141,7 +141,7 @@ class AsignacionApoyoServiceImplTest {
 
         CasoRequestDTO request = new CasoRequestDTO(
                 null, 1, "Título", "Descripción", null, 1, 1,
-                LocalDate.now(), 10, null, null, null, null);
+                LocalDate.now(), 10, null, null, null, null, null, null);
         assertThrows(SecurityException.class, () -> servicio.guardar(request));
         verify(casoRepository, never()).save(any(Caso.class));
     }

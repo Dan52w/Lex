@@ -3,6 +3,7 @@ package com.example.lexcloud.service;
 import com.example.lexcloud.dto.request.CambiarEtapaRequestDTO;
 import com.example.lexcloud.dto.request.ChecklistCasoRequestDTO;
 import com.example.lexcloud.dto.request.ConfirmarPropuestasRequestDTO;
+import com.example.lexcloud.dto.request.FechasCasoRequestDTO;
 import com.example.lexcloud.dto.response.AgendaResponseDTO;
 import com.example.lexcloud.dto.response.FlujoCasoResponseDTO;
 import com.example.lexcloud.dto.response.FlujoResponseDTO;
@@ -53,11 +54,29 @@ public interface FlujoCasoService {
                                                 ConfirmarPropuestasRequestDTO request);
 
     /**
-     * Al crear un caso: entra a la primera etapa de su flujo y, si hay
-     * plazo de caducidad/prescripción con evento HECHO/NOTIFICACION y
-     * la fecha viene en el caso, agenda ese vencimiento (única agenda
-     * automática). Sin flujo aplicable no hace nada: el caso se crea
-     * igual. Sin guardas propias: el llamador ya validó la creación.
+     * Al crear un caso: entra a la primera etapa de su flujo y crea los
+     * plazos automáticos calculables (fase 2: ENTRADA_ETAPA de la etapa
+     * inicial, caducidad/prescripción y eventos cuya fecha ya venga en
+     * el caso), si la firma tiene el interruptor activo. Sin flujo
+     * aplicable no hace nada: el caso se crea igual. Sin guardas
+     * propias: el llamador ya validó la creación.
      */
     void asignarFlujoAlCrearCaso(Caso caso, Integer idPersonaCreador);
+
+    /**
+     * Registra las fechas disparadoras del caso
+     * ({@code PUT /api/casos/{id}/flujo/fechas}, fase 2): actualiza las
+     * que vengan (null = sin cambio, exige permiso de editar) y crea
+     * las agendas automáticas de los plazos de esos eventos que aún no
+     * existan ni estén descartados. Devuelve el estado del flujo.
+     */
+    FlujoCasoResponseDTO registrarFechas(Integer idCaso, FechasCasoRequestDTO request);
+
+    /**
+     * Tras actualizar un caso por la vía general (PUT /api/casos/{id})
+     * con fechas disparadoras nuevas: crea las agendas automáticas que
+     * correspondan. Sin guardas propias: el llamador ya validó la
+     * edición. Best-effort: un fallo aquí no revierte la actualización.
+     */
+    void alActualizarFechasCaso(Caso caso, Integer idPersonaActor);
 }

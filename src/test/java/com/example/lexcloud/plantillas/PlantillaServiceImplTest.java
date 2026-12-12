@@ -65,7 +65,9 @@ class PlantillaServiceImplTest {
                 mock(FileStorageService.class),
                 mock(NotificacionService.class),
                 mock(AuditoriaSeguridadService.class),
-                contexto);
+                contexto,
+                mock(com.example.lexcloud.repositorios.TipoCaso_Repository.class),
+                mock(com.example.lexcloud.repositorios.CasoCampoExtra_Repository.class));
         when(contexto.idPersonaAutenticada()).thenReturn(YO);
         when(contexto.idFirmaAutenticada()).thenReturn(Optional.of(MI_FIRMA));
         when(contexto.idFirmaAutenticadaRequerida()).thenReturn(MI_FIRMA);
@@ -93,7 +95,7 @@ class PlantillaServiceImplTest {
 
     private static PlantillaRequestDTO pedido(String alcance, String fuente, Integer tamano) {
         return new PlantillaRequestDTO("Mi poder", null, "Contenido {{cliente.nombre}}",
-                null, true, alcance, fuente, tamano);
+                null, true, alcance, fuente, tamano, null);
     }
 
     private PlantillaDocumento plantillaPersonalDe(int idPersona) {

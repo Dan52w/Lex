@@ -170,6 +170,21 @@ public class AuditoriaSeguridadService {
     /** Flujos por rama (V16): el caso avanzó/retrocedió de etapa. */
     public static final String ACCION_ETAPA_CAMBIO = "ETAPA_CAMBIO";
 
+    /** Flujos fase 2 (V18): se cambió el interruptor de plazos automáticos. */
+    public static final String ACCION_CONFIG_FLUJOS = "CONFIG_FLUJOS_ACTUALIZADA";
+
+    /** Flujos fase 2 (V18): se guardaron campos extra de la rama de un caso. */
+    public static final String ACCION_CAMPOS_RAMA = "CAMPOS_RAMA_ACTUALIZADOS";
+
+    /** Flujos fase 3: un admin duplicó un flujo global a su firma. */
+    public static final String ACCION_FLUJO_DUPLICADO = "FLUJO_DUPLICADO";
+
+    /** Flujos fase 3: se editó la copia de flujo de una firma. */
+    public static final String ACCION_FLUJO_EDITADO = "FLUJO_EDITADO";
+
+    /** Flujos fase 3: se desactivó la copia de flujo de una firma. */
+    public static final String ACCION_FLUJO_DESACTIVADO = "FLUJO_DESACTIVADO";
+
     /**
      * OWASP: se creó una credencial de acceso (registro de login,
      * fail-closed: misma transacción que el alta; sin constancia no hay

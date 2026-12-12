@@ -41,9 +41,16 @@ public class PlantillaController {
         this.plantillaService = plantillaService;
     }
 
+    /**
+     * Listado visible. {@code ?idTipoCaso=} filtra por rama etiquetada
+     * y {@code ?idCaso=} pone primero las recomendadas para la rama de
+     * ese caso (selector de generación, fase 3).
+     */
     @GetMapping
-    public ResponseEntity<List<PlantillaResponseDTO>> listar() {
-        return ResponseEntity.ok(plantillaService.listar());
+    public ResponseEntity<List<PlantillaResponseDTO>> listar(
+            @RequestParam(required = false) Integer idTipoCaso,
+            @RequestParam(required = false) Integer idCaso) {
+        return ResponseEntity.ok(plantillaService.listar(idTipoCaso, idCaso));
     }
 
     @GetMapping("/{id}")

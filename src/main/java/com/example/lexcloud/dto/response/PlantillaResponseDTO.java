@@ -8,7 +8,10 @@ import java.time.LocalDateTime;
  * para pintar la insignia sin deducirlo de los ids; {@code idFirma}/
  * {@code nombreFirma} solo vienen en las de firma e {@code idPersona}
  * solo en las personales. {@code fuente} y {@code tamanoFuente} son la
- * tipografía con la que se genera el .docx.
+ * tipografía con la que se genera el .docx. {@code idTipoCaso}/
+ * {@code nombreRama} (V19) etiquetan la rama sugerida (null = todas) y
+ * {@code recomendada} es true cuando se lista con {@code ?idCaso=} y la
+ * plantilla es de la rama de ese caso.
  */
 public record PlantillaResponseDTO(Integer id,
                                    String nombre,
@@ -23,5 +26,8 @@ public record PlantillaResponseDTO(Integer id,
                                    Integer idPersona,
                                    String alcance,
                                    String fuente,
-                                   Integer tamanoFuente) {
+                                   Integer tamanoFuente,
+                                   Integer idTipoCaso,
+                                   String nombreRama,
+                                   Boolean recomendada) {
 }

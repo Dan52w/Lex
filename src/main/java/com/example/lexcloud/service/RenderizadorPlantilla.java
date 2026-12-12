@@ -40,7 +40,9 @@ public final class RenderizadorPlantilla {
      * plantillas muestra esta misma lista como ayuda; si se añade una
      * variable aquí hay que añadirla también en el front
      * (src/app/(dashboard)/plantillas/page.tsx) y rellenarla en
-     * PlantillaServiceImpl.
+     * PlantillaServiceImpl. Además existen las variables dinámicas
+     * {@code campo.<clave>} de los campos extra de la rama del caso
+     * (V18), que no van en esta lista porque dependen de la rama.
      */
     public static final List<String> VARIABLES_CATALOGO = List.of(
             "cliente.nombre",

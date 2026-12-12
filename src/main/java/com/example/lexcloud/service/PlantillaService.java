@@ -19,8 +19,15 @@ import java.util.List;
  */
 public interface PlantillaService {
 
-    /** Globales + las de mi firma + mis personales (súper admin: todas). Incluye inactivas. */
-    List<PlantillaResponseDTO> listar();
+    /**
+     * Globales + las de mi firma + mis personales (súper admin: todas).
+     * Incluye inactivas. Fase 3 (V19): {@code idTipoCaso} filtra solo
+     * las etiquetadas con esa rama; {@code idCaso} marca
+     * {@code recomendada=true} en las de la rama del caso y las pone
+     * primero (listado para generar desde el caso; guardas de acceso al
+     * caso como en documentos). Ambos null = listado histórico.
+     */
+    List<PlantillaResponseDTO> listar(Integer idTipoCaso, Integer idCaso);
 
     /** Una plantilla visible para mí; ajena o inexistente: 404 neutro. */
     PlantillaResponseDTO buscarPorId(Integer id);

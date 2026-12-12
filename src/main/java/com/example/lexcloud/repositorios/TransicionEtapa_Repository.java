@@ -10,4 +10,7 @@ import java.util.List;
 public interface TransicionEtapa_Repository extends JpaRepository<TransicionEtapa, Integer> {
 
     List<TransicionEtapa> findByEtapaOrigen_Id(Integer idEtapaOrigen);
+
+    /** Editor de flujos (fase 3): todas las transiciones de un flujo. */
+    List<TransicionEtapa> findByEtapaOrigen_Flujo_Id(Integer idFlujo);
 }

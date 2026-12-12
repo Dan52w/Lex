@@ -9,14 +9,18 @@ import com.example.lexcloud.entidades.Cliente;
 import com.example.lexcloud.entidades.EstadoVinculo;
 import com.example.lexcloud.entidades.Firma;
 import com.example.lexcloud.entidades.Persona;
+import com.example.lexcloud.entidades.CasoCampoExtra;
 import com.example.lexcloud.entidades.PlantillaDocumento;
+import com.example.lexcloud.entidades.TipoCampoRama;
 import com.example.lexcloud.entidades.Tipo_Documento;
 import com.example.lexcloud.entidades.Vinculo_Caso;
 import com.example.lexcloud.repositorios.Abogado_Repository;
+import com.example.lexcloud.repositorios.CasoCampoExtra_Repository;
 import com.example.lexcloud.repositorios.Caso_Repository;
 import com.example.lexcloud.repositorios.Firma_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.PlantillaDocumento_Repository;
+import com.example.lexcloud.repositorios.TipoCaso_Repository;
 import com.example.lexcloud.repositorios.TipoDocumento_Repository;
 import com.example.lexcloud.repositorios.VinculoCaso_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
@@ -39,6 +43,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -117,6 +122,8 @@ public class PlantillaServiceImpl implements PlantillaService {
     private final NotificacionService notificacionService;
     private final AuditoriaSeguridadService auditoriaService;
     private final ContextoSeguridad contextoSeguridad;
+    private final TipoCaso_Repository tipoCasoRepository;
+    private final CasoCampoExtra_Repository casoCampoExtraRepository;
 
     public PlantillaServiceImpl(PlantillaDocumento_Repository plantillaRepository,
                                 Caso_Repository casoRepository,
@@ -129,7 +136,9 @@ public class PlantillaServiceImpl implements PlantillaService {
                                 FileStorageService fileStorageService,
                                 NotificacionService notificacionService,
                                 AuditoriaSeguridadService auditoriaService,
-                                ContextoSeguridad contextoSeguridad) {
+                                ContextoSeguridad contextoSeguridad,
+                                TipoCaso_Repository tipoCasoRepository,
+                                CasoCampoExtra_Repository casoCampoExtraRepository) {
         this.plantillaRepository = plantillaRepository;
         this.casoRepository = casoRepository;
         this.firmaRepository = firmaRepository;
@@ -142,6 +151,8 @@ public class PlantillaServiceImpl implements PlantillaService {
         this.notificacionService = notificacionService;
         this.auditoriaService = auditoriaService;
         this.contextoSeguridad = contextoSeguridad;
+        this.tipoCasoRepository = tipoCasoRepository;
+        this.casoCampoExtraRepository = casoCampoExtraRepository;
     }
 
     // =========================================================================
@@ -149,8 +160,22 @@ public class PlantillaServiceImpl implements PlantillaService {
     // =========================================================================
 
     @Override
-    public List<PlantillaResponseDTO> listar() {
+    public List<PlantillaResponseDTO> listar(Integer idTipoCaso, Integer idCaso) {
         contextoSeguridad.exigirPersonalDeFirma();
+        // Fase 3: con idCaso se listan para generar desde ese caso: las
+        // de su rama primero con recomendada=true. Guardas de caso como
+        // en documentos (CLIENTE 403, sin acceso 404 neutro).
+        Integer idRamaCaso = null;
+        if (idCaso != null) {
+            contextoSeguridad.verificarAccesoACaso(idCaso);
+            Caso caso = casoRepository.findById(idCaso)
+                    .orElseThrow(() -> new EntityNotFoundException(
+                            "Recurso no encontrado"));
+            if (caso.getSubtipo_Caso() != null
+                    && caso.getSubtipo_Caso().getTipoCaso() != null) {
+                idRamaCaso = caso.getSubtipo_Caso().getTipoCaso().getId();
+            }
+        }
         List<PlantillaDocumento> plantillas;
         if (esGlobal()) {
             plantillas = plantillaRepository.findTodasOrdenadas();
@@ -161,7 +186,25 @@ public class PlantillaServiceImpl implements PlantillaService {
                     ? plantillaRepository.findVisiblesParaFirmaYPersona(firma.get(), yo)
                     : plantillaRepository.findGlobalesYPersonales(yo);
         }
-        return plantillas.stream().map(this::aResponse).toList();
+        if (idTipoCaso != null) {
+            plantillas = plantillas.stream()
+                    .filter(p -> idTipoCaso.equals(p.getIdTipoCaso()))
+                    .toList();
+        }
+        Map<Integer, String> nombresRama = new HashMap<>();
+        Integer ramaCaso = idRamaCaso;
+        List<PlantillaResponseDTO> resultado = plantillas.stream()
+                .map(p -> aResponse(p, nombresRama,
+                        ramaCaso != null && ramaCaso.equals(p.getIdTipoCaso())))
+                .collect(java.util.stream.Collectors.toCollection(
+                        java.util.ArrayList::new));
+        if (ramaCaso != null) {
+            // Recomendadas primero; el resto conserva el orden histórico
+            // (sort estable).
+            resultado.sort(Comparator.comparing(
+                    dto -> !Boolean.TRUE.equals(dto.recomendada())));
+        }
+        return resultado;
     }
 
     @Override
@@ -189,8 +232,11 @@ public class PlantillaServiceImpl implements PlantillaService {
         plantilla.setNombre(nombre);
         plantilla.setDescripcion(textoONulo(request.descripcion()));
         plantilla.setContenido(contenido);
+        plantilla.setIdTipoCaso(validarIdTipoCaso(
+                request.idTipoCaso(), plantilla.getIdTipoCaso()));
         plantilla.setIdFirma(destino.idFirma());
         plantilla.setIdPersona(destino.idPersona());
+        plantilla.setIdTipoCaso(validarIdTipoCaso(request.idTipoCaso(), null));
         plantilla.setFuente(validarFuente(request.fuente(), FUENTE_DEFECTO));
         plantilla.setTamanoFuente(validarTamano(request.tamanoFuente(), TAMANO_DEFECTO));
         plantilla.setActivo(request.activo() == null || request.activo());
@@ -281,6 +327,7 @@ public class PlantillaServiceImpl implements PlantillaService {
         copia.setContenido(origen.getContenido());
         copia.setIdFirma(destino.idFirma());
         copia.setIdPersona(destino.idPersona());
+        copia.setIdTipoCaso(origen.getIdTipoCaso());
         copia.setFuente(origen.getFuente() == null ? FUENTE_DEFECTO : origen.getFuente());
         copia.setTamanoFuente(origen.getTamanoFuente() == null
                 ? TAMANO_DEFECTO : origen.getTamanoFuente());
@@ -485,6 +532,25 @@ public class PlantillaServiceImpl implements PlantillaService {
             variables.put("cliente.correo", cliente.getCorreo());
             variables.put("cliente.direccion", cliente.getDireccionResidencia());
             variables.put("cliente.ciudad", cliente.getCiudadResidencia());
+        }
+
+        // Flujos fase 2 (V18): campos extra de la rama como
+        // {{campo.<clave>}}. Sin valor guardado, la variable no entra
+        // al mapa y el renderizador deja [sin dato: campo.<clave>].
+        // Las fechas se pintan dd/MM/yyyy como el resto de fechas.
+        for (CasoCampoExtra fila : casoCampoExtraRepository.findByCaso_Id(caso.getId())) {
+            if (fila.getCampo() == null || fila.getValor() == null) {
+                continue;
+            }
+            String valor = fila.getValor();
+            if (fila.getCampo().getTipo() == TipoCampoRama.FECHA) {
+                try {
+                    valor = FECHA_CORTA.format(LocalDate.parse(valor));
+                } catch (RuntimeException e) {
+                    // Valor viejo no ISO: se pinta tal cual.
+                }
+            }
+            variables.put("campo." + fila.getCampo().getClave(), valor);
         }
 
         Persona abogadoPersona = vinculo != null ? vinculo.getPersonaFirma() : null;
@@ -820,10 +886,38 @@ public class PlantillaServiceImpl implements PlantillaService {
         return texto == null || texto.isBlank() ? null : texto.trim();
     }
 
+    /**
+     * Etiqueta de rama validada (V19): null conserva {@code actual}
+     * (null al crear), 0 quita la etiqueta y un id inexistente es 400.
+     */
+    private Integer validarIdTipoCaso(Integer idTipoCaso, Integer actual) {
+        if (idTipoCaso == null) {
+            return actual;
+        }
+        if (idTipoCaso == 0) {
+            return null;
+        }
+        if (idTipoCaso < 0 || tipoCasoRepository.findById(idTipoCaso).isEmpty()) {
+            throw new IllegalArgumentException(
+                    "El tipo de caso (rama) indicado no existe.");
+        }
+        return idTipoCaso;
+    }
+
     private PlantillaResponseDTO aResponse(PlantillaDocumento plantilla) {
+        return aResponse(plantilla, new HashMap<>(), false);
+    }
+
+    private PlantillaResponseDTO aResponse(PlantillaDocumento plantilla,
+                                           Map<Integer, String> nombresRama,
+                                           boolean recomendada) {
         String nombreFirma = plantilla.getIdFirma() == null ? null
                 : firmaRepository.findById(plantilla.getIdFirma())
                         .map(Firma::getNombre).orElse(null);
+        String nombreRama = plantilla.getIdTipoCaso() == null ? null
+                : nombresRama.computeIfAbsent(plantilla.getIdTipoCaso(),
+                        id -> tipoCasoRepository.findById(id)
+                                .map(t -> t.getNombre()).orElse(null));
         return new PlantillaResponseDTO(
                 plantilla.getId(),
                 plantilla.getNombre(),
@@ -838,6 +932,9 @@ public class PlantillaServiceImpl implements PlantillaService {
                 plantilla.getIdPersona(),
                 alcanceDe(plantilla).tipo(),
                 plantilla.getFuente() == null ? FUENTE_DEFECTO : plantilla.getFuente(),
-                plantilla.getTamanoFuente() == null ? TAMANO_DEFECTO : plantilla.getTamanoFuente());
+                plantilla.getTamanoFuente() == null ? TAMANO_DEFECTO : plantilla.getTamanoFuente(),
+                plantilla.getIdTipoCaso(),
+                nombreRama,
+                recomendada);
     }
 }

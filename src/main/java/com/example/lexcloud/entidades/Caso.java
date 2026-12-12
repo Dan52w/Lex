@@ -80,6 +80,21 @@ public class Caso {
     @Column(name = "fecha_notificacion")
     private LocalDate fechaNotificacion;
 
+    /**
+     * Flujos fase 2 (V18): fecha de la audiencia de referencia de los
+     * plazos con evento AUDIENCIA (p. ej. lectura del fallo penal).
+     * Nullable: sin ella esos plazos quedan como propuesta sin fecha.
+     */
+    @Column(name = "fecha_audiencia")
+    private LocalDate fechaAudiencia;
+
+    /**
+     * Flujos fase 2 (V18): fecha de ejecutoria (firmeza) de la
+     * providencia, disparadora de los plazos con evento EJECUTORIA.
+     */
+    @Column(name = "fecha_ejecutoria")
+    private LocalDate fechaEjecutoria;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "id_estado", nullable = false)
     private Estado estado;
@@ -261,6 +276,22 @@ public class Caso {
 
     public void setFechaNotificacion(LocalDate fechaNotificacion) {
         this.fechaNotificacion = fechaNotificacion;
+    }
+
+    public LocalDate getFechaAudiencia() {
+        return fechaAudiencia;
+    }
+
+    public void setFechaAudiencia(LocalDate fechaAudiencia) {
+        this.fechaAudiencia = fechaAudiencia;
+    }
+
+    public LocalDate getFechaEjecutoria() {
+        return fechaEjecutoria;
+    }
+
+    public void setFechaEjecutoria(LocalDate fechaEjecutoria) {
+        this.fechaEjecutoria = fechaEjecutoria;
     }
 
     public String getDistritoJudicial() {

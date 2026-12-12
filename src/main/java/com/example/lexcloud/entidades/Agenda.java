@@ -40,6 +40,24 @@ public class Agenda {
     @JoinColumn(name = "id_caso", nullable = false)
     private Caso caso;
 
+    /**
+     * Flujos fase 2 (V18): MANUAL (creada por una persona) o FLUJO
+     * (creada desde un plazo plantilla, automática o confirmada desde
+     * propuestas). Las agendas anteriores a V18 quedan MANUAL.
+     */
+    @NotNull
+    @ColumnDefault("'MANUAL'")
+    @Column(name = "origen", nullable = false, length = 20)
+    private String origen = "MANUAL";
+
+    /**
+     * Flujos fase 2 (V18): plazo plantilla del que nació la agenda
+     * (solo con origen FLUJO). Sin duplicados: una sola agenda activa
+     * por (caso, plazo). FK plano, mismo patrón que PlantillaDocumento.
+     */
+    @Column(name = "id_plazo_etapa")
+    private Integer idPlazoEtapa;
+
     public Integer getId() {
         return id;
     }
@@ -94,6 +112,22 @@ public class Agenda {
 
     public void setCaso(Caso caso) {
         this.caso = caso;
+    }
+
+    public String getOrigen() {
+        return origen;
+    }
+
+    public void setOrigen(String origen) {
+        this.origen = origen;
+    }
+
+    public Integer getIdPlazoEtapa() {
+        return idPlazoEtapa;
+    }
+
+    public void setIdPlazoEtapa(Integer idPlazoEtapa) {
+        this.idPlazoEtapa = idPlazoEtapa;
     }
 
     // Igualdad por identidad de BD: dos instancias representan la misma

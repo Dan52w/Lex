@@ -17,4 +17,7 @@ public interface CasoFlujo_Repository extends JpaRepository<CasoFlujo, Integer> 
 
     /** Para enriquecer listados de casos sin N+1 (insignia de etapa). */
     List<CasoFlujo> findByCaso_IdIn(Collection<Integer> idsCaso);
+
+    /** Editor de flujos (fase 3): casos parados hoy en una etapa. */
+    long countByEtapaActual_Id(Integer idEtapa);
 }

@@ -49,6 +49,15 @@ public class PlantillaDocumento {
     @Column(name = "id_persona")
     private Integer idPersona;
 
+    /**
+     * Flujos fase 3 (V19): rama (tipo de caso) para la que se sugiere la
+     * plantilla; NULL = sirve para todas. Al generar desde un caso, las
+     * de su rama van primero con recomendada=true. FK plano, como
+     * idFirma/idPersona.
+     */
+    @Column(name = "id_tipo_caso")
+    private Integer idTipoCaso;
+
     /** Tipografía del .docx generado (lista blanca en el servicio). */
     @NotBlank
     @Size(max = 60)
@@ -133,6 +142,14 @@ public class PlantillaDocumento {
 
     public void setIdPersona(Integer idPersona) {
         this.idPersona = idPersona;
+    }
+
+    public Integer getIdTipoCaso() {
+        return idTipoCaso;
+    }
+
+    public void setIdTipoCaso(Integer idTipoCaso) {
+        this.idTipoCaso = idTipoCaso;
     }
 
     public String getFuente() {

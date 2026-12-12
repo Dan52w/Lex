@@ -3,6 +3,7 @@ package com.example.lexcloud.service.impl;
 import com.example.lexcloud.dto.request.CambiarEtapaRequestDTO;
 import com.example.lexcloud.dto.request.ChecklistCasoRequestDTO;
 import com.example.lexcloud.dto.request.ConfirmarPropuestasRequestDTO;
+import com.example.lexcloud.dto.request.FechasCasoRequestDTO;
 import com.example.lexcloud.dto.response.AgendaResponseDTO;
 import com.example.lexcloud.dto.response.FlujoCasoResponseDTO;
 import com.example.lexcloud.dto.response.FlujoResponseDTO;
@@ -14,7 +15,6 @@ import com.example.lexcloud.entidades.CasoFlujo;
 import com.example.lexcloud.entidades.ChecklistEtapa;
 import com.example.lexcloud.entidades.EstadoVinculo;
 import com.example.lexcloud.entidades.EtapaFlujo;
-import com.example.lexcloud.entidades.EventoPlazo;
 import com.example.lexcloud.entidades.FlujoRama;
 import com.example.lexcloud.entidades.Historial_Cambio;
 import com.example.lexcloud.entidades.Persona;
@@ -33,6 +33,7 @@ import com.example.lexcloud.repositorios.FlujoRama_Repository;
 import com.example.lexcloud.repositorios.HistorialCambio_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.PlazoEtapa_Repository;
+import com.example.lexcloud.repositorios.PlazoFlujoDescartado_Repository;
 import com.example.lexcloud.repositorios.SubtipoCaso_Repository;
 import com.example.lexcloud.repositorios.TipoAgenda_Repository;
 import com.example.lexcloud.repositorios.TransicionEtapa_Repository;
@@ -41,11 +42,14 @@ import com.example.lexcloud.security.service.ContextoSeguridad;
 import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.CalculadorPlazos;
 import com.example.lexcloud.service.FlujoCasoService;
+import com.example.lexcloud.service.NotificacionService;
 import com.example.lexcloud.util.Validaciones;
 import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -53,7 +57,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -68,6 +75,13 @@ import java.util.stream.Collectors;
  * va DESPUÉS de verificar el acceso), checklist con permiso de editar y
  * confirmar propuestas con permiso de agendar si es apoyo
  * ({@link GuardaPermisosVinculo}).
+ *
+ * <p>Fase 2 (V18): con el interruptor de la firma activo (defecto), los
+ * plazos plantilla calculables se crean solos como agendas al entrar a
+ * una etapa o al registrar la fecha disparadora en el caso, con aviso
+ * al Principal; sin duplicados (una agenda activa por plazo y caso) y
+ * sin resucitar los que el abogado desactivó (tombstone). Con el
+ * interruptor apagado todo sigue como propuestas de la fase 1.</p>
  *
  * <p>Las agendas de vencimiento se crean directo en {@code agendas}
  * (tipo «Vencimiento», sembrado en V16) para que las alertas existentes
@@ -106,6 +120,8 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
     private final ContextoSeguridad contextoSeguridad;
     private final GuardaPermisosVinculo guardaPermisosVinculo;
     private final AuditoriaSeguridadService auditoriaService;
+    private final PlazoFlujoDescartado_Repository plazoDescartadoRepository;
+    private final NotificacionService notificacionService;
 
     public FlujoCasoServiceImpl(FlujoRama_Repository flujoRepository,
                                 EtapaFlujo_Repository etapaRepository,
@@ -124,7 +140,9 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                                 SubtipoCaso_Repository subtipoCasoRepository,
                                 ContextoSeguridad contextoSeguridad,
                                 GuardaPermisosVinculo guardaPermisosVinculo,
-                                AuditoriaSeguridadService auditoriaService) {
+                                AuditoriaSeguridadService auditoriaService,
+                                PlazoFlujoDescartado_Repository plazoDescartadoRepository,
+                                NotificacionService notificacionService) {
         this.flujoRepository = flujoRepository;
         this.etapaRepository = etapaRepository;
         this.transicionRepository = transicionRepository;
@@ -143,6 +161,8 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         this.contextoSeguridad = contextoSeguridad;
         this.guardaPermisosVinculo = guardaPermisosVinculo;
         this.auditoriaService = auditoriaService;
+        this.plazoDescartadoRepository = plazoDescartadoRepository;
+        this.notificacionService = notificacionService;
     }
 
     // ------------------------------------------------------------------
@@ -252,6 +272,7 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 "CASO", caso.getId(),
                 caso.getFirma() != null ? caso.getFirma().getId() : null,
                 "Flujo «" + flujo.getClave() + "» asignado, etapa «" + primera.getClave() + "»");
+        crearPlazosAutomaticos(caso, casoFlujo, yo, true);
         return construirDTO(caso, casoFlujo, null);
     }
 
@@ -309,6 +330,7 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 caso.getFirma() != null ? caso.getFirma().getId() : null,
                 "Etapa «" + actual.getClave() + "» -> «" + destino.getClave()
                         + "» en flujo «" + casoFlujo.getFlujo().getClave() + "»");
+        crearPlazosAutomaticos(caso, casoFlujo, yo, false);
         return construirDTO(caso, casoFlujo, checklistIncompleto);
     }
 
@@ -418,6 +440,21 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                             .equals(casoFlujo.getEtapaActual().getId())) {
                 throw new EntityNotFoundException("Recurso no encontrado");
             }
+            // Fase 2: sin duplicados. Si el plazo ya tiene agenda activa
+            // en el caso (automática o confirmada antes) se devuelve esa
+            // misma en vez de crear otra. Confirmar a mano un plazo
+            // descartado lo revive: se quita el tombstone.
+            Optional<Agenda> yaAgendada = agendaRepository
+                    .findByCaso_IdAndIdPlazoEtapa(idCaso, plazo.getId()).stream()
+                    .filter(a -> Boolean.TRUE.equals(a.getActiva()))
+                    .findFirst();
+            if (yaAgendada.isPresent()) {
+                creadas.add(aAgendaDTO(yaAgendada.get()));
+                continue;
+            }
+            plazoDescartadoRepository
+                    .findByCaso_IdAndPlazoEtapa_Id(idCaso, plazo.getId())
+                    .ifPresent(plazoDescartadoRepository::delete);
             Agenda agenda = crearAgendaVencimiento(caso, abogado, tipoVencimiento,
                     plazo, casoFlujo.getFlujo(), item.fechaVencimiento());
             creadas.add(aAgendaDTO(agenda));
@@ -452,47 +489,216 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
         casoFlujo.setAsignadoPor(idPersonaCreador != null
                 ? personaRepository.findById(idPersonaCreador).orElse(null) : null);
         casoFlujoRepository.save(casoFlujo);
-        agendarCaducidadAlCrear(caso, flujo.get(), idPersonaCreador);
+        crearPlazosAutomaticos(caso, casoFlujo, idPersonaCreador, true);
+    }
+
+    // ------------------------------------------------------------------
+    // Fechas disparadoras (fase 2)
+    // ------------------------------------------------------------------
+
+    @Override
+    @Transactional
+    public FlujoCasoResponseDTO registrarFechas(Integer idCaso,
+                                                FechasCasoRequestDTO request) {
+        Validaciones.requerirNoNulo(request, "request");
+        contextoSeguridad.verificarAccesoACaso(idCaso);
+        guardaPermisosVinculo.exigirPuedeEditar(idCaso);
+        Caso caso = cargarCaso(idCaso);
+        if (!Boolean.TRUE.equals(caso.getActivo())) {
+            throw new IllegalArgumentException(
+                    "No se pueden registrar fechas en un caso inactivo.");
+        }
+        List<String> cambios = new ArrayList<>();
+        if (request.fechaHecho() != null
+                && !request.fechaHecho().equals(caso.getFechaHecho())) {
+            caso.setFechaHecho(request.fechaHecho());
+            cambios.add("hecho " + request.fechaHecho());
+        }
+        if (request.fechaNotificacion() != null
+                && !request.fechaNotificacion().equals(caso.getFechaNotificacion())) {
+            caso.setFechaNotificacion(request.fechaNotificacion());
+            cambios.add("notificación " + request.fechaNotificacion());
+        }
+        if (request.fechaAudiencia() != null
+                && !request.fechaAudiencia().equals(caso.getFechaAudiencia())) {
+            caso.setFechaAudiencia(request.fechaAudiencia());
+            cambios.add("audiencia " + request.fechaAudiencia());
+        }
+        if (request.fechaEjecutoria() != null
+                && !request.fechaEjecutoria().equals(caso.getFechaEjecutoria())) {
+            caso.setFechaEjecutoria(request.fechaEjecutoria());
+            cambios.add("ejecutoria " + request.fechaEjecutoria());
+        }
+        Integer yo = contextoSeguridad.idPersonaAutenticada();
+        if (!cambios.isEmpty()) {
+            casoRepository.save(caso);
+            registrarHistorial(caso, yo, "Fechas del flujo actualizadas: "
+                    + String.join(", ", cambios) + ".");
+        }
+        Optional<CasoFlujo> casoFlujo = casoFlujoRepository.findByCaso_Id(idCaso);
+        if (casoFlujo.isEmpty()) {
+            return new FlujoCasoResponseDTO(
+                    false, null, null, List.of(), List.of(), List.of(), false);
+        }
+        // Con caducidad de todo el flujo: registrar el hecho/notificación
+        // temprano agenda la caducidad aunque su etapa aún no sea la actual.
+        crearPlazosAutomaticos(caso, casoFlujo.get(), yo, true);
+        return construirDTO(caso, casoFlujo.get(), null);
+    }
+
+    @Override
+    @Transactional
+    public void alActualizarFechasCaso(Caso caso, Integer idPersonaActor) {
+        try {
+            casoFlujoRepository.findByCaso_Id(caso.getId())
+                    .ifPresent(cf -> crearPlazosAutomaticos(
+                            caso, cf, idPersonaActor, true));
+        } catch (RuntimeException e) {
+            log.warn("Caso {}: no se pudieron crear plazos automáticos tras "
+                    + "actualizar fechas: {}", caso.getId(), e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Motor de plazos automáticos (fase 2)
+    // ------------------------------------------------------------------
+
+    /**
+     * Crea como agendas los plazos plantilla calculables de la etapa
+     * actual (ENTRADA_ETAPA y eventos cuya fecha disparadora ya esté en
+     * el caso) y, si {@code incluirCaducidadTodoFlujo}, también los de
+     * caducidad/prescripción de todo el flujo fechables (la caducidad
+     * no espera a llegar a su etapa). Reglas:
+     *
+     * <ul>
+     *   <li>Interruptor de la firma apagado: no crea nada (propuestas
+     *       de fase 1).</li>
+     *   <li>Sin duplicados: plazo con agenda (activa o inactiva) en el
+     *       caso o con tombstone de descartado no se recrea.</li>
+     *   <li>La agenda nace a nombre del Principal autorizado (o de
+     *       quien actúa si no hay Principal abogado activo) y se avisa
+     *       al Principal por notificación en app tras el commit.</li>
+     *   <li>Best-effort: si falta abogado o tipo de agenda se registra
+     *       en log y la operación principal (avanzar, asignar, crear)
+     *       sigue; la propuesta queda visible para confirmarla a mano.</li>
+     * </ul>
+     */
+    private List<Agenda> crearPlazosAutomaticos(Caso caso, CasoFlujo casoFlujo,
+                                                Integer idPersonaActor,
+                                                boolean incluirCaducidadTodoFlujo) {
+        try {
+            if (caso.getFirma() != null
+                    && Boolean.FALSE.equals(caso.getFirma().getCrearPlazosAutomaticos())) {
+                return List.of();
+            }
+            Map<Integer, PlazoEtapa> candidatos = new LinkedHashMap<>();
+            for (PlazoEtapa plazo : plazoRepository
+                    .findByEtapa_IdOrderByIdAsc(casoFlujo.getEtapaActual().getId())) {
+                if (fechaSugerida(plazo, caso, casoFlujo) != null) {
+                    candidatos.put(plazo.getId(), plazo);
+                }
+            }
+            if (incluirCaducidadTodoFlujo) {
+                for (PlazoEtapa plazo : plazoRepository
+                        .findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(
+                                casoFlujo.getFlujo().getId())) {
+                    if (fechaSugerida(plazo, caso, casoFlujo) != null) {
+                        candidatos.putIfAbsent(plazo.getId(), plazo);
+                    }
+                }
+            }
+            List<PlazoEtapa> porCrear = candidatos.values().stream()
+                    .filter(plazo -> agendaRepository
+                            .findByCaso_IdAndIdPlazoEtapa(caso.getId(), plazo.getId())
+                            .isEmpty())
+                    .filter(plazo -> !plazoDescartadoRepository
+                            .existsByCaso_IdAndPlazoEtapa_Id(caso.getId(), plazo.getId()))
+                    .toList();
+            if (porCrear.isEmpty()) {
+                return List.of();
+            }
+            Optional<Abogado> abogado = resolverAbogadoVencimientos(caso, idPersonaActor);
+            if (abogado.isEmpty()) {
+                log.warn("Caso {}: plazos automáticos sin crear, no hay abogado "
+                        + "principal activo de la firma.", caso.getId());
+                return List.of();
+            }
+            Tipo_Agenda tipo = tipoAgendaVencimiento();
+            List<Agenda> creadas = new ArrayList<>();
+            for (PlazoEtapa plazo : porCrear) {
+                creadas.add(crearAgendaVencimiento(caso, abogado.get(), tipo,
+                        plazo, casoFlujo.getFlujo(),
+                        fechaSugerida(plazo, caso, casoFlujo)));
+            }
+            Integer idHistorial = idPersonaActor != null ? idPersonaActor
+                    : abogado.get().getPersona() != null
+                            ? abogado.get().getPersona().getId() : null;
+            if (idHistorial != null) {
+                registrarHistorial(caso, idHistorial,
+                        "Vencimientos automáticos del flujo creados: "
+                                + creadas.size() + " agenda(s) para "
+                                + nombrePersona(abogado.get().getPersona()) + " ("
+                                + String.join("; ", porCrear.stream()
+                                        .map(PlazoEtapa::getNombre).toList())
+                                + ").");
+            }
+            notificarPlazosCreados(caso, abogado.get(), porCrear, creadas);
+            return creadas;
+        } catch (RuntimeException e) {
+            log.warn("Caso {}: no se pudieron crear los plazos automáticos: {}",
+                    caso.getId(), e.getMessage());
+            return List.of();
+        }
     }
 
     /**
-     * Única agenda automática: plazos de caducidad/prescripción del
-     * flujo con evento HECHO/NOTIFICACION cuya fecha vino en el caso.
-     * Best-effort: si falta el abogado activo del creador o el tipo de
-     * agenda, se registra en log y el caso nace igual con su flujo (la
-     * propuesta queda visible para confirmarla a mano).
+     * Aviso en app al Principal (persona del abogado que recibió las
+     * agendas) de los vencimientos automáticos creados. Tras el commit,
+     * como la notificación de documento generado: dentro de la
+     * transacción quedaría confirmada aunque la operación revirtiera.
      */
-    private void agendarCaducidadAlCrear(Caso caso, FlujoRama flujo, Integer idPersonaCreador) {
-        try {
-            List<PlazoEtapa> caducidades = plazoRepository
-                    .findByEtapa_Flujo_IdAndEsCaducidadTrueOrderByIdAsc(flujo.getId());
-            List<PlazoEtapa> agendables = caducidades.stream()
-                    .filter(p -> p.getCantidad() != null)
-                    .filter(p -> (p.getEvento() == EventoPlazo.HECHO && caso.getFechaHecho() != null)
-                            || (p.getEvento() == EventoPlazo.NOTIFICACION
-                                    && caso.getFechaNotificacion() != null))
-                    .toList();
-            if (agendables.isEmpty()) {
-                return;
+    private void notificarPlazosCreados(Caso caso, Abogado abogado,
+                                        List<PlazoEtapa> plazos, List<Agenda> agendas) {
+        if (abogado.getPersona() == null) {
+            return;
+        }
+        Integer idPrincipal = abogado.getPersona().getId();
+        DateTimeFormatter formato = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        StringBuilder detalle = new StringBuilder();
+        for (int i = 0; i < plazos.size(); i++) {
+            if (detalle.length() > 0) {
+                detalle.append("; ");
             }
-            Optional<Abogado> abogado = idPersonaCreador != null
-                    ? abogadoActivoDePersona(idPersonaCreador, caso) : Optional.empty();
-            if (abogado.isEmpty()) {
-                log.warn("Caso {}: caducidad sin agendar, el creador no es abogado activo de la firma.",
+            detalle.append(plazos.get(i).getNombre())
+                    .append(" vence el ")
+                    .append(formato.format(agendas.get(i).getFechaExp()));
+        }
+        String titulo = "Vencimientos automáticos en el caso «"
+                + (caso.getTitulo() != null ? caso.getTitulo() : "sin título") + "»";
+        String mensaje = "El flujo del caso agendó " + agendas.size()
+                + " vencimiento(s): " + detalle + ".";
+        Runnable notificar = () -> {
+            try {
+                notificacionService.notificar(idPrincipal,
+                        NotificacionService.TIPO_PLAZO_FLUJO_CREADO,
+                        titulo.length() > 200 ? titulo.substring(0, 200) : titulo,
+                        mensaje.length() > 2000 ? mensaje.substring(0, 2000) : mensaje,
                         caso.getId());
-                return;
+            } catch (RuntimeException e) {
+                log.warn("No se pudo notificar plazos automáticos del caso {}: {}",
+                        caso.getId(), e.getMessage());
             }
-            Tipo_Agenda tipo = tipoAgendaVencimiento();
-            for (PlazoEtapa plazo : agendables) {
-                LocalDate fechaEvento = plazo.getEvento() == EventoPlazo.HECHO
-                        ? caso.getFechaHecho() : caso.getFechaNotificacion();
-                LocalDateTime vencimiento = vencimientoDesdeFecha(
-                        fechaEvento, plazo.getCantidad(), plazo.getTipoTermino());
-                crearAgendaVencimiento(caso, abogado.get(), tipo, plazo, flujo, vencimiento);
-            }
-        } catch (RuntimeException e) {
-            log.warn("Caso {}: no se pudo agendar la caducidad automática: {}",
-                    caso.getId(), e.getMessage());
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            notificar.run();
+                        }
+                    });
+        } else {
+            notificar.run();
         }
     }
 
@@ -567,16 +773,23 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                         plazo.getEvento() != null ? plazo.getEvento().name() : null,
                         plazo.getEsCaducidad(),
                         fechaSugerida(plazo, caso, casoFlujo),
-                        plazo.getDescripcion()))
+                        plazo.getDescripcion(),
+                        agendaRepository
+                                .findByCaso_IdAndIdPlazoEtapa(caso.getId(), plazo.getId())
+                                .stream()
+                                .anyMatch(a -> Boolean.TRUE.equals(a.getActiva())),
+                        plazoDescartadoRepository.existsByCaso_IdAndPlazoEtapa_Id(
+                                caso.getId(), plazo.getId())))
                 .toList();
     }
 
     /**
-     * Fecha sugerida de una propuesta: ENTRADA_ETAPA desde entro_en,
-     * HECHO/NOTIFICACION desde las fechas del caso; AUDIENCIA,
-     * EJECUTORIA y MANUAL no se pueden fechar (null). En términos de
-     * días vence a las 17:00; en HORAS, a la hora exacta (si el evento
-     * solo trae fecha, se toma 00:00: conservador, vence antes).
+     * Fecha sugerida de una propuesta: ENTRADA_ETAPA desde entro_en y
+     * HECHO/NOTIFICACION/AUDIENCIA/EJECUTORIA desde las fechas del caso
+     * (V18); MANUAL o fecha sin registrar no se pueden fechar (null).
+     * En términos de días vence a las 17:00; en HORAS, a la hora exacta
+     * (si el evento solo trae fecha, se toma 00:00: conservador, vence
+     * antes).
      */
     private LocalDateTime fechaSugerida(PlazoEtapa plazo, Caso caso, CasoFlujo casoFlujo) {
         if (plazo.getCantidad() == null || plazo.getEvento() == null
@@ -592,15 +805,19 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                         : vencimientoDesdeFecha(entrada.toLocalDate(),
                                 plazo.getCantidad(), plazo.getTipoTermino());
             }
-            case HECHO -> caso.getFechaHecho() != null
-                    ? vencimientoDesdeFecha(caso.getFechaHecho(),
-                            plazo.getCantidad(), plazo.getTipoTermino())
-                    : null;
-            case NOTIFICACION -> caso.getFechaNotificacion() != null
-                    ? vencimientoDesdeFecha(caso.getFechaNotificacion(),
-                            plazo.getCantidad(), plazo.getTipoTermino())
-                    : null;
-            case AUDIENCIA, EJECUTORIA, MANUAL -> null;
+            case HECHO, NOTIFICACION, AUDIENCIA, EJECUTORIA -> {
+                LocalDate fechaEvento = switch (plazo.getEvento()) {
+                    case HECHO -> caso.getFechaHecho();
+                    case NOTIFICACION -> caso.getFechaNotificacion();
+                    case AUDIENCIA -> caso.getFechaAudiencia();
+                    default -> caso.getFechaEjecutoria();
+                };
+                yield fechaEvento != null
+                        ? vencimientoDesdeFecha(fechaEvento,
+                                plazo.getCantidad(), plazo.getTipoTermino())
+                        : null;
+            }
+            case MANUAL -> null;
         };
     }
 
@@ -643,6 +860,8 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 + (plazo.getEtapa() != null ? " / " + plazo.getEtapa().getNombre() : "")
                 + (plazo.getDescripcion() != null ? ". " + plazo.getDescripcion() : ""));
         agenda.setFechaExp(vencimiento);
+        agenda.setOrigen("FLUJO");
+        agenda.setIdPlazoEtapa(plazo.getId());
         agenda.setAbogado(abogado);
         agenda.setTipo_Agenda(tipo);
         agenda.setCaso(caso);
@@ -660,7 +879,9 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 agenda.getCaso() != null ? agenda.getCaso().getId() : null,
                 agenda.getCaso() != null ? agenda.getCaso().getTitulo() : null,
                 agenda.getDescripcion(),
-                agenda.getFechaExp());
+                agenda.getFechaExp(),
+                agenda.getOrigen(),
+                agenda.getIdPlazoEtapa());
     }
 
     private Tipo_Agenda tipoAgendaVencimiento() {
@@ -675,6 +896,17 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
      * es abogado activo de la firma.
      */
     private Optional<Abogado> resolverAbogadoVencimientos(Caso caso) {
+        return resolverAbogadoVencimientos(caso, null);
+    }
+
+    /**
+     * Igual, pero el respaldo es la persona indicada (el creador del
+     * caso o quien movió la etapa) en vez de leer la sesión: al crear
+     * el caso el vínculo Principal ya existe, pero si el creador no
+     * quedó como Principal abogado activo, él recibe los vencimientos.
+     */
+    private Optional<Abogado> resolverAbogadoVencimientos(Caso caso,
+                                                          Integer idPersonaRespaldo) {
         List<Vinculo_Caso> principales = vinculoCasoRepository.findPrincipalesDelCaso(
                 caso.getId(), EstadoVinculo.AUTORIZADO,
                 VinculoCaso_Repository.VINCULO_PRINCIPAL);
@@ -687,7 +919,9 @@ public class FlujoCasoServiceImpl implements FlujoCasoService {
                 }
             }
         }
-        return abogadoActivoDePersona(contextoSeguridad.idPersonaAutenticada(), caso);
+        Integer respaldo = idPersonaRespaldo != null ? idPersonaRespaldo
+                : contextoSeguridad.idPersonaAutenticada();
+        return abogadoActivoDePersona(respaldo, caso);
     }
 
     private Optional<Abogado> abogadoActivoDePersona(Integer idPersona, Caso caso) {

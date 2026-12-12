@@ -4,6 +4,7 @@ import jakarta.persistence.*;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Min;
+import org.hibernate.annotations.ColumnDefault;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.util.LinkedHashSet;
@@ -28,6 +29,17 @@ public class Firma {
     @Min(0)
     @Column(name = "integrante", nullable = false)
     private Integer integrante;
+
+    /**
+     * Flujos fase 2 (V18): si es TRUE (defecto), los plazos plantilla
+     * calculables se crean como agendas automáticamente al entrar a una
+     * etapa o registrar la fecha disparadora. En FALSE quedan como
+     * propuestas de la fase 1. Lo cambia el administrador de la firma.
+     */
+    @NotNull
+    @ColumnDefault("true")
+    @Column(name = "crear_plazos_automaticos", nullable = false)
+    private Boolean crearPlazosAutomaticos = true;
 
     @JsonIgnore
     @OneToMany(mappedBy = "firma")
@@ -87,6 +99,14 @@ public class Firma {
 
     public void setNit(String nit) {
         this.nit = nit;
+    }
+
+    public Boolean getCrearPlazosAutomaticos() {
+        return crearPlazosAutomaticos;
+    }
+
+    public void setCrearPlazosAutomaticos(Boolean crearPlazosAutomaticos) {
+        this.crearPlazosAutomaticos = crearPlazosAutomaticos;
     }
 
     public Set<Caso> getCasos() {

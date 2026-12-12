@@ -27,5 +27,8 @@ public record CasoResponseDTO(
         String etapaActualNombre,
         String flujoNombre,
         LocalDate fechaHecho,
-        LocalDate fechaNotificacion
+        LocalDate fechaNotificacion,
+        // Flujos fase 2 (V18): fechas disparadoras AUDIENCIA/EJECUTORIA.
+        LocalDate fechaAudiencia,
+        LocalDate fechaEjecutoria
 ) {}

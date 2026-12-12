@@ -4,11 +4,14 @@ import com.example.lexcloud.dto.mappers.EquipoAbogadoMapper;
 import com.example.lexcloud.dto.request.EquipoAbogadoRequestDTO;
 import com.example.lexcloud.dto.response.EquipoAbogadoResponseDTO;
 import com.example.lexcloud.entidades.Equipo_Abogados;
+import com.example.lexcloud.dto.request.AsignacionApoyoRequestDTO;
 import com.example.lexcloud.repositorios.Abogado_Repository;
+import com.example.lexcloud.repositorios.AsignacionApoyo_Repository;
 import com.example.lexcloud.repositorios.EquipoAbogado_Repository;
 import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.TipoRelacionEquipo_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AsignacionApoyoService;
 import com.example.lexcloud.service.EquipoAbogadoService;
 import com.example.lexcloud.util.Paginacion;
 import com.example.lexcloud.util.Validaciones;
@@ -34,19 +37,25 @@ public class EquipoAbogadoServiceImpl implements EquipoAbogadoService {
     private final TipoRelacionEquipo_Repository tipoRelacionRepository;
     private final EquipoAbogadoMapper equipoAbogadoMapper;
     private final ContextoSeguridad contextoSeguridad;
+    private final AsignacionApoyoService asignacionApoyoService;
+    private final AsignacionApoyo_Repository asignacionApoyoRepository;
 
     public EquipoAbogadoServiceImpl(EquipoAbogado_Repository equipoAbogadoRepository,
                                     Abogado_Repository abogadoRepository,
                                     Persona_Repository personaRepository,
                                     TipoRelacionEquipo_Repository tipoRelacionRepository,
                                     EquipoAbogadoMapper equipoAbogadoMapper,
-                                    ContextoSeguridad contextoSeguridad) {
+                                    ContextoSeguridad contextoSeguridad,
+                                    AsignacionApoyoService asignacionApoyoService,
+                                    AsignacionApoyo_Repository asignacionApoyoRepository) {
         this.equipoAbogadoRepository = equipoAbogadoRepository;
         this.abogadoRepository = abogadoRepository;
         this.personaRepository = personaRepository;
         this.tipoRelacionRepository = tipoRelacionRepository;
         this.equipoAbogadoMapper = equipoAbogadoMapper;
         this.contextoSeguridad = contextoSeguridad;
+        this.asignacionApoyoService = asignacionApoyoService;
+        this.asignacionApoyoRepository = asignacionApoyoRepository;
     }
 
     @Override
@@ -137,6 +146,19 @@ public class EquipoAbogadoServiceImpl implements EquipoAbogadoService {
         }
 
         Equipo_Abogados guardado = equipoAbogadoRepository.save(nuevaAsignacion);
+        // Sincronización (bug 2026-12-12): la relación de equipo de una
+        // SECRETARIA o un ABOGADO aprendiz ES su asignación de apoyo.
+        // Sin esta fila en asignaciones_apoyo, la persona creada con
+        // abogado relacionado no aparecía en «Apoyo entre el equipo» ni
+        // el abogado podía darle alcance a sus casos. crear() valida de
+        // nuevo (admin, misma firma, rol) y notifica a ambos.
+        String rol = persona.getRol() != null ? persona.getRol().getNombre() : null;
+        if (rol != null && ("SECRETARIA".equalsIgnoreCase(rol.trim())
+                || "ABOGADO".equalsIgnoreCase(rol.trim()))
+                && !asignacionApoyoRepository
+                        .existsByPersonaApoyo_IdAndAbogado_IdAndActivoTrue(idPersona, idAbogado)) {
+            asignacionApoyoService.crear(new AsignacionApoyoRequestDTO(idPersona, idAbogado));
+        }
         return equipoAbogadoMapper.toResponse(guardado);
     }
 

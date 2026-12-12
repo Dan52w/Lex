@@ -2,11 +2,11 @@ package com.example.lexcloud.dto.response;
 
 /**
  * Resultado de aplicar una asignación de apoyo a los casos del abogado
- * (V15): cuántos vínculos 'Apoyo' nuevos se crearon y con qué alcance.
- * Idempotente: repetir la llamada devuelve {@code vinculados = 0} si el
- * apoyo ya estaba vinculado a todos esos casos.
+ * (V15): vínculos 'Apoyo' nuevos creados, vínculos 'Apoyo' retirados al
+ * bajar el alcance y el alcance elegido por el abogado apoyado.
  */
 public record AplicarCasosApoyoResponseDTO(
         int vinculados,
+        int retirados,
         String alcance) {
 }

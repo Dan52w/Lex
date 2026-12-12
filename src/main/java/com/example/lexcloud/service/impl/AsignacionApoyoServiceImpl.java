@@ -37,6 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -277,17 +278,20 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
 
         AsignacionApoyo asignacion = asignacionRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
-        // Solo el abogado destino o un admin de la firma. Quien no es
-        // ninguno de los dos recibe 404 neutro (la asignación no es suya
-        // ni de su firma: no se confirma que exista).
+        // Decisión de Daniel (2026-12-12): el alcance lo elige SOLO el
+        // abogado apoyado — puede tener un caso secreto que su jefe
+        // desconoce — o el súper admin. El administrador de la firma
+        // asigna la pareja, pero aplicar alcance le da 403. Quien no es
+        // destino ni admin recibe 404 neutro (no se confirma que exista).
         Integer yo = contextoSeguridad.idPersonaAutenticada();
         boolean soyDestino = asignacion.getAbogado().getPersona() != null
                 && yo.equals(asignacion.getAbogado().getPersona().getId());
-        if (!soyDestino) {
-            if (!contextoSeguridad.esAdmin()) {
-                throw new EntityNotFoundException("Recurso no encontrado");
+        if (!soyDestino && !contextoSeguridad.esSuperAdmin()) {
+            if (contextoSeguridad.esAdmin()) {
+                throw new SecurityException(
+                        "El alcance de casos lo elige el abogado apoyado, no el administrador.");
             }
-            contextoSeguridad.verificarAccesoAAbogado(asignacion.getAbogado());
+            throw new EntityNotFoundException("Recurso no encontrado");
         }
         if (!Boolean.TRUE.equals(asignacion.getActivo())) {
             throw new IllegalArgumentException(
@@ -297,7 +301,7 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
         // OWASP: salvo admin, los permisos concedidos se recortan por
         // intersección con los del vínculo del abogado destino en cada
         // caso (ver vincularCasos): nadie delega más de lo que tiene.
-        boolean esAdminActor = contextoSeguridad.esAdmin();
+        boolean esAdminActor = contextoSeguridad.esSuperAdmin();
         boolean puedeEditar = !Boolean.FALSE.equals(request.puedeEditar());
         boolean puedeDocumentos = !Boolean.FALSE.equals(request.puedeDocumentos());
         boolean puedeAgendar = !Boolean.FALSE.equals(request.puedeAgendar());
@@ -310,12 +314,16 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
             vinculados = vincularCasos(asignacion, alcance,
                     puedeEditar, puedeDocumentos, puedeAgendar, esAdminActor);
         }
+        // Bajar el alcance retira los vínculos 'Apoyo' que sobren (solo
+        // esos: Principal/Co-Abogado manuales nunca se tocan).
+        int retirados = retirarVinculosSobrantes(asignacion, alcance);
 
         auditoriaService.registrar(ACCION_ASIGNACION_APOYO_APLICADA,
                 "ASIGNACION_APOYO", asignacion.getId(),
                 asignacion.getFirma() != null ? asignacion.getFirma().getId() : null,
                 "Asignación de apoyo aplicada a casos: alcance " + alcance.name()
                         + ", vínculos 'Apoyo' nuevos: " + vinculados
+                        + ", vínculos 'Apoyo' retirados: " + retirados
                         + " (persona de apoyo " + apoyo.getId()
                         + ", abogado " + asignacion.getAbogado().getId()
                         + "; permisos editar=" + puedeEditar
@@ -326,13 +334,12 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
                                         + "del abogado destino en cada caso")
                         + ").");
         int totalVinculados = vinculados;
+        int totalRetirados = retirados;
         notificarTrasCommit(() -> notificar(apoyo.getId(), "Acceso a casos como apoyo",
-                totalVinculados > 0
-                        ? "Se te dio acceso a " + totalVinculados + " caso(s) como apoyo de "
-                                + nombreAbogado + " (alcance: " + alcance.name() + ")."
-                        : "No se te vinculó a ningún caso nuevo como apoyo de "
-                                + nombreAbogado + " (alcance: " + alcance.name() + ")."));
-        return new AplicarCasosApoyoResponseDTO(vinculados, alcance.name());
+                "Alcance " + alcance.name() + " como apoyo de " + nombreAbogado
+                        + ": " + totalVinculados + " caso(s) nuevo(s) vinculado(s), "
+                        + totalRetirados + " acceso(s) retirado(s)."));
+        return new AplicarCasosApoyoResponseDTO(vinculados, retirados, alcance.name());
     }
 
     /**
@@ -423,6 +430,58 @@ public class AsignacionApoyoServiceImpl implements AsignacionApoyoService {
             vinculados++;
         }
         return vinculados;
+    }
+
+
+    /**
+     * Retira los vínculos 'Apoyo' AUTORIZADO de la persona de apoyo en
+     * casos del abogado destino que quedan fuera del alcance elegido.
+     * Solo toca vínculos tipo 'Apoyo' en casos donde el destino tiene
+     * vínculo AUTORIZADO (un 'Apoyo' creado por otro abogado en un caso
+     * ajeno a este destino no se retira); Principal/Co-Abogado manuales
+     * nunca se tocan. Historial visible por caso retirado.
+     */
+    private int retirarVinculosSobrantes(AsignacionApoyo asignacion, Alcance alcance) {
+        Persona apoyo = asignacion.getPersonaApoyo();
+        Integer idPersonaAbogado = asignacion.getAbogado().getPersona().getId();
+        Set<Integer> casosDestino = new HashSet<>();
+        Set<Integer> casosDeseados = new HashSet<>();
+        for (Vinculo_Caso vc : vinculoCasoRepository
+                .findByPersonaFirma_IdAndEstado(idPersonaAbogado, EstadoVinculo.AUTORIZADO)) {
+            Caso caso = vc.getCaso();
+            if (caso == null || caso.getId() == null) {
+                continue;
+            }
+            casosDestino.add(caso.getId());
+            if (alcance == Alcance.NINGUNO || caso.getId() == 1
+                    || !Boolean.TRUE.equals(caso.getActivo())) {
+                continue;
+            }
+            if (alcance == Alcance.ACTIVOS && esTerminal(caso.getEstado())) {
+                continue;
+            }
+            casosDeseados.add(caso.getId());
+        }
+        int retirados = 0;
+        for (Vinculo_Caso vc : vinculoCasoRepository
+                .findByPersonaFirma_IdAndEstado(apoyo.getId(), EstadoVinculo.AUTORIZADO)) {
+            Caso caso = vc.getCaso();
+            if (caso == null || caso.getId() == null
+                    || !casosDestino.contains(caso.getId())
+                    || casosDeseados.contains(caso.getId())
+                    || vc.getVinculo() == null || vc.getVinculo().getNombre() == null
+                    || !VINCULO_APOYO.equalsIgnoreCase(vc.getVinculo().getNombre().trim())) {
+                continue;
+            }
+            vinculoCasoRepository.delete(vc);
+            historialCambioService.registrarEnCaso(caso,
+                    "Se retiró el acceso de apoyo de " + nombreCompleto(apoyo)
+                            + " (apoyo de "
+                            + nombreCompleto(asignacion.getAbogado().getPersona())
+                            + ") por cambio de alcance a " + alcance.name() + ".");
+            retirados++;
+        }
+        return retirados;
     }
 
     private static boolean esPrincipal(Vinculo_Caso vc) {

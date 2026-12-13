@@ -47,6 +47,10 @@ import java.time.LocalDateTime;
  *   <li>Fail-closed también (Fase 2B-1): la asignación por distrito y el
  *       intento sin disponibilidad. La notificación en app que sigue a
  *       ambas es best-effort y va después (ver CasoServiceImpl).</li>
+ *   <li>Fail-closed también: el vínculo de una ficha de cliente con la
+ *       persona CLIENTE de su portal
+ *       ({@code CLIENTE_PORTAL_VINCULADO}): concede acceso de lectura a
+ *       los casos de la ficha, así que sin constancia no hay vínculo.</li>
  *   <li>Best-effort (el fallo de auditoría se registra en log y la
  *       operación sigue): login FALLIDO y logout. En el login fallido no
  *       hay operación que revertir y propagar convertiría el 401 en un
@@ -204,6 +208,15 @@ public class AuditoriaSeguridadService {
      * de auditoría convertiría el 429 en un 500.
      */
     public static final String ACCION_LOGIN_BLOQUEADO = "LOGIN_BLOQUEADO";
+
+    /**
+     * Acción: una ficha de cliente se vinculó a la persona CLIENTE de
+     * su portal (PUT /api/clientes/{id}/persona-portal, fail-closed:
+     * misma transacción que el vínculo y el historial del cliente).
+     * El detalle lleva solo ids, nunca datos personales.
+     */
+    public static final String ACCION_CLIENTE_PORTAL_VINCULADO =
+            "CLIENTE_PORTAL_VINCULADO";
 
     private final AuditoriaSeguridad_Repository auditoriaRepository;
     private final ContextoSeguridad contextoSeguridad;

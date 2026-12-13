@@ -1,6 +1,7 @@
 package com.example.lexcloud.service;
 
 import com.example.lexcloud.dto.request.ClienteRequestDTO;
+import com.example.lexcloud.dto.request.VincularPersonaPortalRequestDTO;
 import com.example.lexcloud.dto.response.ClienteResponseDTO;
 
 import java.util.List;
@@ -23,4 +24,9 @@ public interface ClienteService {
     void desactivarCliente(Integer id, Integer idFirma);
     // B3: reactivar un cliente dado de baja (solo admin, misma firma).
     void reactivarCliente(Integer id, Integer idFirma);
+    // Portal (V10): vincular la ficha a la persona CLIENTE que inicia
+    // sesión como ese cliente (clientes.id_persona). Solo SUPER_ADMIN /
+    // ADMINISTRADOR de la firma de la ficha (súper admin: cualquiera);
+    // idempotente si la ficha ya está vinculada a esa persona.
+    ClienteResponseDTO vincularPersonaPortal(Integer id, VincularPersonaPortalRequestDTO request);
 }

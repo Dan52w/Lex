@@ -49,6 +49,9 @@ public interface ClienteMapper {
     // 2. De Request DTO a Entidad (Entrada/Creación)
     // Ignoramos relaciones de entidades para que se asignen/busquen manualmente desde el Service por ID
     @Mapping(target = "id", ignore = true)
+    // El vínculo de portal no nace del alta: lo fija solo
+    // PUT /api/clientes/{id}/persona-portal (ClienteServiceImpl).
+    @Mapping(target = "idPersona", ignore = true)
     @Mapping(target = "fechaVinculacion", ignore = true)
     @Mapping(target = "activo", constant = "true")
     @Mapping(target = "firma", ignore = true)

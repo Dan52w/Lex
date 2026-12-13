@@ -2,6 +2,7 @@ package com.example.lexcloud.service.impl;
 
 import com.example.lexcloud.dto.mappers.ClienteMapper;
 import com.example.lexcloud.dto.request.ClienteRequestDTO;
+import com.example.lexcloud.dto.request.VincularPersonaPortalRequestDTO;
 import com.example.lexcloud.dto.response.ClienteResponseDTO;
 import com.example.lexcloud.entidades.*;
 import com.example.lexcloud.repositorios.Cliente_Repository;
@@ -11,12 +12,15 @@ import com.example.lexcloud.repositorios.EstratoEconomico_Repository;
 import com.example.lexcloud.repositorios.Firma_Repository;
 import com.example.lexcloud.repositorios.Genero_Repository;
 import com.example.lexcloud.repositorios.GradoEscolaridad_Repository;
+import com.example.lexcloud.repositorios.HistorialCliente_Repository;
 import com.example.lexcloud.repositorios.NivelSalarial_Repository;
+import com.example.lexcloud.repositorios.Persona_Repository;
 import com.example.lexcloud.repositorios.TipoCliente_Repository;
 import com.example.lexcloud.repositorios.TipoEmpleado_Repository;
 import com.example.lexcloud.repositorios.TipoIdentificacion_Repository;
 import com.example.lexcloud.repositorios.TipoVivienda_Repository;
 import com.example.lexcloud.security.service.ContextoSeguridad;
+import com.example.lexcloud.service.AuditoriaSeguridadService;
 import com.example.lexcloud.service.ClienteService;
 import com.example.lexcloud.util.BusquedaUtil;
 import com.example.lexcloud.util.Paginacion;
@@ -28,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
@@ -54,6 +59,11 @@ public class ClienteServiceImpl implements ClienteService {
     private final TipoEmpleado_Repository tipoEmpleadoRepository;
     private final GradoEscolaridad_Repository gradoEscolaridadRepository;
     private final Discapacidad_Repository discapacidadRepository;
+    // Portal (V10): persona CLIENTE a vincular, historial visible de la
+    // ficha y auditoría fail-closed del vínculo.
+    private final Persona_Repository personaRepository;
+    private final HistorialCliente_Repository historialClienteRepository;
+    private final AuditoriaSeguridadService auditoriaService;
 
     // Constructor limpio: Solo dependemos de lo estrictamente necesario
     public ClienteServiceImpl(Cliente_Repository clienteRepository,
@@ -69,7 +79,10 @@ public class ClienteServiceImpl implements ClienteService {
                               NivelSalarial_Repository nivelSalarialRepository,
                               TipoEmpleado_Repository tipoEmpleadoRepository,
                               GradoEscolaridad_Repository gradoEscolaridadRepository,
-                              Discapacidad_Repository discapacidadRepository) {
+                              Discapacidad_Repository discapacidadRepository,
+                              Persona_Repository personaRepository,
+                              HistorialCliente_Repository historialClienteRepository,
+                              AuditoriaSeguridadService auditoriaService) {
         this.clienteRepository = clienteRepository;
         this.clienteMapper = clienteMapper;
         this.contextoSeguridad = contextoSeguridad;
@@ -84,6 +97,9 @@ public class ClienteServiceImpl implements ClienteService {
         this.tipoEmpleadoRepository = tipoEmpleadoRepository;
         this.gradoEscolaridadRepository = gradoEscolaridadRepository;
         this.discapacidadRepository = discapacidadRepository;
+        this.personaRepository = personaRepository;
+        this.historialClienteRepository = historialClienteRepository;
+        this.auditoriaService = auditoriaService;
     }
 
     @Override
@@ -338,6 +354,139 @@ public class ClienteServiceImpl implements ClienteService {
         }
         cliente.setActivo(true);
         clienteRepository.save(cliente);
+    }
+
+    /**
+     * Portal (V10): vincula la ficha a la persona CLIENTE que inicia
+     * sesión como ese cliente ({@code clientes.id_persona}). Es el paso
+     * que la migración V10 dejaba a un UPDATE manual por SQL; sin
+     * vínculo el portal responde 404 neutro a todo (fail-closed, ver
+     * {@code ContextoSeguridad.resolverClienteAutenticado}).
+     *
+     * <p>Guardas OWASP, en orden (sin oráculo inter-firma):</p>
+     * <ul>
+     *   <li>Solo {@code SUPER_ADMIN} / {@code ADMINISTRADOR} por nombre
+     *       de rol normalizado (403); segunda capa tras el
+     *       {@code @PreAuthorize} del controlador.</li>
+     *   <li>Ficha inexistente, inactiva o de otra firma que la del
+     *       admin: el mismo 404 neutro («Recurso no encontrado»). El
+     *       súper admin vincula en cualquier firma; un ADMINISTRADOR
+     *       sin firma resoluble no vincula en ninguna (más estricto
+     *       que el admin bootstrap de
+     *       {@code ContextoSeguridad.verificarAccesoACliente}: conceder
+     *       acceso al portal no es una lectura).</li>
+     *   <li>Persona inexistente o cuya firma no es la de la ficha
+     *       (incluida sin firma): el mismo 404 neutro, antes de mirar
+     *       su rol, para no filtrar datos de personas de otra firma.</li>
+     *   <li>Persona inactiva o con rol distinto de {@code CLIENTE}:
+     *       400 claro (es de la propia firma: el admin ya la ve).</li>
+     *   <li>Ficha ya vinculada a otra persona, o persona ya vinculada
+     *       a otra ficha: 409 claro. Si ya es esa persona, idempotente:
+     *       devuelve la ficha sin guardar, auditar ni historiar de
+     *       nuevo (pero tras validar que la persona sigue siendo
+     *       CLIENTE activa de la firma: un vínculo roto se reporta,
+     *       no se confirma en silencio).</li>
+     * </ul>
+     *
+     * <p>El vínculo, la entrada de {@code historial_cliente} y la
+     * auditoría {@code CLIENTE_PORTAL_VINCULADO} van en la misma
+     * transacción (fail-closed: sin constancia no hay vínculo).</p>
+     */
+    @Override
+    @Transactional
+    public ClienteResponseDTO vincularPersonaPortal(Integer id, VincularPersonaPortalRequestDTO request) {
+        exigirAdminPortal();
+        Validaciones.requerirId(id, "id");
+        Validaciones.requerirNoNulo(request, "request");
+        Integer idPersona = Validaciones.requerirId(request.idPersona(), "idPersona");
+
+        Cliente ficha = clienteRepository.findById(id)
+                .filter(cliente -> Boolean.TRUE.equals(cliente.getActivo()))
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        Integer idFirmaFicha = ficha.getFirma() == null ? null : ficha.getFirma().getId();
+        if (!contextoSeguridad.esSuperAdmin()) {
+            Integer firmaPropia = contextoSeguridad.idFirmaAutenticada().orElse(null);
+            if (firmaPropia == null || !firmaPropia.equals(idFirmaFicha)) {
+                throw new EntityNotFoundException("Recurso no encontrado");
+            }
+        }
+
+        Persona persona = personaRepository.findById(idPersona)
+                .filter(p -> idFirmaFicha != null && idFirmaFicha.equals(p.getIdFirma()))
+                .orElseThrow(() -> new EntityNotFoundException("Recurso no encontrado"));
+        if (!Boolean.TRUE.equals(persona.getActivo())) {
+            throw new IllegalArgumentException(
+                    "La persona está inactiva; actívala antes de vincularla al portal.");
+        }
+        if (!ContextoSeguridad.esRolCliente(persona.getRol())) {
+            throw new IllegalArgumentException(
+                    "Solo una persona con rol CLIENTE puede vincularse al portal de un cliente.");
+        }
+
+        if (ficha.getIdPersona() != null && !ficha.getIdPersona().equals(idPersona)) {
+            throw new IllegalStateException(
+                    "Esta ficha ya está vinculada a otra persona del portal.");
+        }
+        clienteRepository.findByIdPersona(idPersona)
+                .filter(otra -> !otra.getId().equals(ficha.getId()))
+                .ifPresent(otra -> {
+                    throw new IllegalStateException(
+                            "Esta persona ya está vinculada a otra ficha de cliente.");
+                });
+
+        if (idPersona.equals(ficha.getIdPersona())) {
+            // Idempotente: ya es esa persona; nada que guardar ni auditar.
+            return clienteMapper.toResponse(ficha);
+        }
+
+        ficha.setIdPersona(idPersona);
+        Cliente guardada;
+        try {
+            guardada = clienteRepository.save(ficha);
+        } catch (DataIntegrityViolationException ex) {
+            // Carrera contra el UNIQUE de clientes.id_persona (V10): la
+            // comprobación de arriba y otra petición a la vez.
+            throw new IllegalStateException(
+                    "Esta persona ya está vinculada a otra ficha de cliente.", ex);
+        }
+
+        // Historial visible de la ficha, misma transacción.
+        HistorialCliente entrada = new HistorialCliente();
+        entrada.setIdCliente(guardada.getId());
+        entrada.setIdPersona(contextoSeguridad.idPersonaAutenticada());
+        entrada.setDescripcion("Acceso al portal vinculado a "
+                + persona.getNombre() + " " + persona.getApellido());
+        entrada.setCreadoEn(LocalDateTime.now());
+        historialClienteRepository.save(entrada);
+
+        // Fail-closed, misma transacción que el vínculo. Solo ids.
+        auditoriaService.registrar(
+                AuditoriaSeguridadService.ACCION_CLIENTE_PORTAL_VINCULADO,
+                "CLIENTE", guardada.getId(), idFirmaFicha,
+                "Ficha de cliente " + guardada.getId()
+                        + " vinculada a la persona CLIENTE " + idPersona
+                        + " para el portal");
+
+        return clienteMapper.toResponse(guardada);
+    }
+
+    /**
+     * OWASP: vincular el portal es solo de gobierno de la firma
+     * (SUPER_ADMIN / ADMINISTRADOR por nombre normalizado, igual que
+     * la autoridad {@code ROLE_} del JWT y que el
+     * {@code @PreAuthorize} del controlador). ABOGADO y SECRETARIA
+     * crean clientes, pero no conceden acceso al portal: 403
+     * fail-closed, antes de cargar la ficha.
+     */
+    private void exigirAdminPortal() {
+        String rol = contextoSeguridad.rolAutenticado();
+        String normalizado = rol == null ? "" : rol.trim().toUpperCase(java.util.Locale.ROOT);
+        if (ContextoSeguridad.ROL_SUPER_ADMIN.equals(normalizado)
+                || ContextoSeguridad.ROL_ADMINISTRADOR.equals(normalizado)) {
+            return;
+        }
+        throw new SecurityException(
+                "Solo un administrador puede vincular una ficha de cliente al portal.");
     }
 
     /**

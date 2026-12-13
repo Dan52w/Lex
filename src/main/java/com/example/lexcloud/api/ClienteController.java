@@ -1,6 +1,7 @@
 package com.example.lexcloud.api;
 
 import com.example.lexcloud.dto.request.ClienteRequestDTO;
+import com.example.lexcloud.dto.request.VincularPersonaPortalRequestDTO;
 import com.example.lexcloud.dto.response.ClienteResponseDTO;
 import com.example.lexcloud.service.ClienteService;
 import jakarta.validation.Valid;
@@ -118,5 +119,18 @@ public class ClienteController {
             @RequestParam(required = false) Integer idFirma) {
         clienteService.reactivarCliente(id, idFirma);
         return ResponseEntity.noContent().build();
+    }
+
+    // 9. Vincular la ficha a la persona CLIENTE de su portal
+    // (clientes.id_persona, V10): es el paso que antes solo se podía
+    // hacer por SQL. Solo SUPER_ADMIN / ADMINISTRADOR; doble capa con
+    // la guarda equivalente en ClienteServiceImpl.vincularPersonaPortal
+    // (ficha de otra firma = 404 neutro, salvo súper admin).
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMINISTRADOR')")
+    @PutMapping("/{id}/persona-portal")
+    public ResponseEntity<ClienteResponseDTO> vincularPersonaPortal(
+            @PathVariable Integer id,
+            @Valid @RequestBody VincularPersonaPortalRequestDTO request) {
+        return ResponseEntity.ok(clienteService.vincularPersonaPortal(id, request));
     }
 }

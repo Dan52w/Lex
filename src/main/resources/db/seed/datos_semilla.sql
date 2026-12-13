@@ -10,7 +10,9 @@
 -- datos-semilla-2026-11-12.md §5 (SOLO para pruebas; cambiarla antes de
 -- cualquier uso real). No se escribe aquí en claro a propósito.
 --
--- Uso: ejecutar en pgAdmin DESPUÉS de aplicar las migraciones V1–V6.
+-- Uso: ejecutar en pgAdmin DESPUÉS de aplicar las migraciones V1–V10
+-- (V9: distrito_judicial en abogados/casos; V10: clientes.id_persona
+-- y rol CLIENTE del portal; el pre-vuelo aborta si faltan).
 -- NO es una migración Flyway: vive en db/seed/, fuera de db/migrations/,
 -- así que Flyway no lo ve (spring.flyway.locations=classpath:db/migrations).
 -- Nunca renombrarlo como V7__... ni moverlo a db/migrations/.
@@ -50,20 +52,35 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM roles WHERE nombre = 'SUPER_ADMIN') THEN
         RAISE EXCEPTION 'Pre-vuelo: no existe el rol SUPER_ADMIN (V5). Aplica V5 antes del seed.';
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'public' AND table_name = 'clientes'
+                     AND column_name = 'id_persona') THEN
+        RAISE EXCEPTION 'Pre-vuelo: no existe clientes.id_persona (V10, portal de cliente). Aplica V10 antes del seed.';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'public' AND table_name = 'abogados'
+                     AND column_name = 'distrito_judicial')
+       OR NOT EXISTS (SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = 'public' AND table_name = 'casos'
+                        AND column_name = 'distrito_judicial') THEN
+        RAISE EXCEPTION 'Pre-vuelo: no existe distrito_judicial en abogados/casos (V9). Aplica V9 antes del seed.';
+    END IF;
 
     -- Colisión de cédulas: una cc del seed con otros datos = dato real.
     -- Se comprueba la terna (cc, nombre, apellido): una cc con el nombre
     -- de OTRA persona del seed también es colisión (p. ej. cc cruzadas).
     SELECT string_agg(cc, ', ') INTO v_bad FROM personas
     WHERE cc IN ('1000000001','1000000002','1000000003','1000000004','1000000005',
-                 '1000000006','1000000007','1000000008','1000000009','1000000010','1000000011')
+                 '1000000006','1000000007','1000000008','1000000009','1000000010','1000000011',
+                 '2000000001')
       AND (cc, nombre, apellido) NOT IN (
             ('1000000001','Sofía','Mendoza Ruiz'), ('1000000002','Carlos','Rojas Medina'),
             ('1000000003','Diana','Páez Cárdenas'), ('1000000004','Felipe','Navarro Ortiz'),
             ('1000000005','Valentina','Castro Gil'), ('1000000006','Mateo','Silva Torres'),
             ('1000000007','Camilo','Duarte Peña'), ('1000000008','Isabella','Ramos Soto'),
             ('1000000009','Sebastián','Vega Luna'), ('1000000010','Laura','Gómez Niño'),
-            ('1000000011','Natalia','Ortiz Rey'));
+            ('1000000011','Natalia','Ortiz Rey'),
+            ('2000000001','Mariana','Torres Gómez'));
     IF v_bad IS NOT NULL THEN
         RAISE EXCEPTION 'Pre-vuelo: las cc % ya existen con OTROS datos (posible dato real). Cambia el rango del seed antes de ejecutar; no continúes.', v_bad;
     END IF;
@@ -89,7 +106,7 @@ BEGIN
                      'valentina.castro@lexdemo.local','mateo.silva@lexdemo.local',
                      'camilo.duarte@lexdemo.local','isabella.ramos@lexdemo.local',
                      'sebastian.vega@lexdemo.local','laura.gomez@lexdemo.local',
-                     'natalia.ortiz@lexdemo.local')
+                     'natalia.ortiz@lexdemo.local','cliente@lexdemo.local')
       AND (l.correo, p.cc) NOT IN (
             ('superadmin@lexdemo.local','1000000001'),
             ('admin.norte@lexdemo.local','1000000002'),
@@ -101,7 +118,8 @@ BEGIN
             ('isabella.ramos@lexdemo.local','1000000008'),
             ('sebastian.vega@lexdemo.local','1000000009'),
             ('laura.gomez@lexdemo.local','1000000010'),
-            ('natalia.ortiz@lexdemo.local','1000000011'));
+            ('natalia.ortiz@lexdemo.local','1000000011'),
+            ('cliente@lexdemo.local','2000000001'));
     IF v_bad IS NOT NULL THEN
         RAISE EXCEPTION 'Pre-vuelo: los correos % ya pertenecen a OTRA persona. Cambia los correos del seed antes de ejecutar.', v_bad;
     END IF;
@@ -119,6 +137,7 @@ DECLARE
     v_rol_admin        int;
     v_rol_abogado      int;
     v_rol_secretaria   int;
+    v_rol_cliente      int;
     -- Catálogos de casos
     v_tc_civil         int;
     v_tc_penal         int;
@@ -176,9 +195,9 @@ DECLARE
     -- Firmas
     v_f_norte          int;
     v_f_sur            int;
-    -- Personas (P01–P11)
+    -- Personas (P01–P12; P12 = cliente del portal, ficha CN1)
     v_p01 int; v_p02 int; v_p03 int; v_p04 int; v_p05 int; v_p06 int;
-    v_p07 int; v_p08 int; v_p09 int; v_p10 int; v_p11 int;
+    v_p07 int; v_p08 int; v_p09 int; v_p10 int; v_p11 int; v_p12 int;
     -- Abogados
     v_ab_p04 int; v_ab_p05 int; v_ab_p06 int;
     v_ab_p07 int; v_ab_p08 int; v_ab_p09 int;
@@ -193,14 +212,16 @@ DECLARE
     v_hash constant text := '$2a$10$FuHT4npxLaUXIH9nu4jO0OAAWcuqOLtaK5fvq4Cy9gGaXDeXJT.yO';
 BEGIN
     -------------------------------------------------------------------------
-    -- 1. Roles nuevos ABOGADO y SECRETARIA (es_admin = FALSE).
-    --    No existen en V1–V6; son imprescindibles porque personas.id_rol
-    --    es NOT NULL y el modelo de 3 niveles exige distinguir abogado y
-    --    secretaria sin darles privilegios de admin.
+    -- 1. Roles nuevos ABOGADO, SECRETARIA y CLIENTE (es_admin = FALSE).
+    --    ABOGADO/SECRETARIA no existen en V1–V6; CLIENTE lo siembra V10
+    --    y aquí se asegura por si falta. Son imprescindibles porque
+    --    personas.id_rol es NOT NULL y el modelo exige distinguirlos sin
+    --    darles privilegios de admin (un CLIENTE nunca es admin).
     -------------------------------------------------------------------------
     INSERT INTO roles (nombre, es_admin) VALUES
         ('ABOGADO', FALSE),
-        ('SECRETARIA', FALSE)
+        ('SECRETARIA', FALSE),
+        ('CLIENTE', FALSE)
     ON CONFLICT (nombre) DO UPDATE SET es_admin = EXCLUDED.es_admin;
 
     -------------------------------------------------------------------------
@@ -321,6 +342,7 @@ BEGIN
     SELECT id INTO v_rol_admin      FROM roles WHERE nombre = 'ADMINISTRADOR';
     SELECT id INTO v_rol_abogado    FROM roles WHERE nombre = 'ABOGADO';
     SELECT id INTO v_rol_secretaria FROM roles WHERE nombre = 'SECRETARIA';
+    SELECT id INTO v_rol_cliente    FROM roles WHERE nombre = 'CLIENTE';
 
     SELECT id INTO v_est_sin_definir FROM estados WHERE nombre = 'SIN DEFINIR';
     SELECT id INTO v_est_tramite     FROM estados WHERE nombre = 'EN TRÁMITE';
@@ -377,13 +399,14 @@ BEGIN
 
     -------------------------------------------------------------------------
     -- 3. Firmas demo (nunca la firma SISTEMA). 'integrante' es cosmético
-    --    (nada lo mantiene en código); se fija a 5, el número real de
-    --    personas de cada firma demo (sin contar al súper admin).
-    --    DO UPDATE (y no DO NOTHING) para que un re-run deje integrante=5
-    --    aunque la firma ya existiera con otro valor.
+    --    (nada lo mantiene en código); se fija al número real de
+    --    personas de cada firma demo (Norte 6 con la cliente del
+    --    portal P12, Sur 5; sin contar al súper admin).
+    --    DO UPDATE (y no DO NOTHING) para que un re-run deje esos
+    --    valores aunque la firma ya existiera con otro.
     -------------------------------------------------------------------------
     INSERT INTO firmas (nombre, nit, integrante) VALUES
-        ('Firma Demo Norte', '9000000011', 5),
+        ('Firma Demo Norte', '9000000011', 6),
         ('Firma Demo Sur',   '9000000022', 5)
     ON CONFLICT (nit) DO UPDATE SET nombre = EXCLUDED.nombre, integrante = EXCLUDED.integrante;
 
@@ -391,7 +414,7 @@ BEGIN
     SELECT id INTO v_f_sur   FROM firmas WHERE nit = '9000000022';
 
     -------------------------------------------------------------------------
-    -- 4. Personas P01–P11. id_firma = NULL solo para la súper admin.
+    -- 4. Personas P01–P12. id_firma = NULL solo para la súper admin.
     --    División nombre/apellido: nombre = nombre de pila,
     --    apellido = apellidos (p. ej. 'Sofía' / 'Mendoza Ruiz').
     -------------------------------------------------------------------------
@@ -406,7 +429,11 @@ BEGIN
         ('Isabella',  'Ramos Soto',   '1000000008', TRUE, v_rol_abogado,    '3000000008', DATE '1991-06-25', v_f_sur),
         ('Sebastián', 'Vega Luna',    '1000000009', TRUE, v_rol_abogado,    '3000000009', DATE '1996-02-14', v_f_sur),
         ('Laura',     'Gómez Niño',   '1000000010', TRUE, v_rol_secretaria, '3000000010', DATE '1994-08-07', v_f_norte),
-        ('Natalia',   'Ortiz Rey',    '1000000011', TRUE, v_rol_secretaria, '3000000011', DATE '1997-04-03', v_f_sur)
+        ('Natalia',   'Ortiz Rey',    '1000000011', TRUE, v_rol_secretaria, '3000000011', DATE '1997-04-03', v_f_sur),
+        -- P12: cliente del portal. Su cc es la identificación de su
+        -- ficha CN1 (2000000001) y teléfono/nacimiento coinciden con
+        -- la ficha; el vínculo va en clientes.id_persona (§8b).
+        ('Mariana',   'Torres Gómez', '2000000001', TRUE, v_rol_cliente,    '3000000101', DATE '1990-04-12', v_f_norte)
     ON CONFLICT (cc) DO NOTHING;
 
     SELECT id INTO v_p01 FROM personas WHERE cc = '1000000001';
@@ -420,9 +447,10 @@ BEGIN
     SELECT id INTO v_p09 FROM personas WHERE cc = '1000000009';
     SELECT id INTO v_p10 FROM personas WHERE cc = '1000000010';
     SELECT id INTO v_p11 FROM personas WHERE cc = '1000000011';
+    SELECT id INTO v_p12 FROM personas WHERE cc = '2000000001';
 
     -------------------------------------------------------------------------
-    -- 5. Logins (11). Súper admin primero (coherencia con el bootstrap).
+    -- 5. Logins (12). Súper admin primero (coherencia con el bootstrap).
     --    Misma contraseña de prueba para todas (ver guía §5; hash §3).
     --    NO se crea login para la cuenta real de Daniel.
     -------------------------------------------------------------------------
@@ -437,7 +465,8 @@ BEGIN
         (v_p08, 'isabella.ramos@lexdemo.local',  v_hash),
         (v_p09, 'sebastian.vega@lexdemo.local',  v_hash),
         (v_p10, 'laura.gomez@lexdemo.local',     v_hash),
-        (v_p11, 'natalia.ortiz@lexdemo.local',   v_hash)
+        (v_p11, 'natalia.ortiz@lexdemo.local',   v_hash),
+        (v_p12, 'cliente@lexdemo.local',         v_hash)
     ON CONFLICT (id_persona) DO NOTHING;
 
     -------------------------------------------------------------------------
@@ -460,6 +489,14 @@ BEGIN
     SELECT id INTO v_ab_p07 FROM abogados WHERE id_persona = v_p07;
     SELECT id INTO v_ab_p08 FROM abogados WHERE id_persona = v_p08;
     SELECT id INTO v_ab_p09 FROM abogados WHERE id_persona = v_p09;
+
+    -- Distrito demo (V9): los abogados de Norte (Felipe, Valentina,
+    -- Mateo) cubren 'Santa Marta', para que la asignación por distrito
+    -- tenga candidatos en el caso N2 (§9b). Solo si está NULL: un valor
+    -- distinto puesto a mano no se pisa.
+    UPDATE abogados SET distrito_judicial = 'Santa Marta'
+    WHERE id IN (v_ab_p04, v_ab_p05, v_ab_p06)
+      AND distrito_judicial IS NULL;
 
     -------------------------------------------------------------------------
     -- 7. Equipo (secretarias). Sin ON CONFLICT útil (índice único parcial):
@@ -567,6 +604,20 @@ BEGIN
     SELECT id INTO v_c_cs1 FROM clientes WHERE identificacion = '2000000005' AND id_firma = v_f_sur;
     SELECT id INTO v_c_cs2 FROM clientes WHERE identificacion = '2000000006' AND id_firma = v_f_sur;
     SELECT id INTO v_c_cs3 FROM clientes WHERE identificacion = '2000000007' AND id_firma = v_f_sur;
+
+    -- 8b. Portal: la ficha CN1 queda vinculada a P12 (Mariana, rol
+    --     CLIENTE), para que cliente@lexdemo.local entre al portal y
+    --     vea sus casos con vínculo AUTORIZADO (N2 y N5). Idempotente:
+    --     solo escribe si está NULL o ya es ella; si la ficha ya
+    --     apunta a OTRA persona, no se pisa (se resuelve a mano o por
+    --     PUT /api/clientes/{id}/persona-portal, que responde 409).
+    IF EXISTS (SELECT 1 FROM clientes
+               WHERE id_persona = v_p12 AND id <> v_c_cn1) THEN
+        RAISE EXCEPTION 'Semilla: la persona cliente demo (cc 2000000001) ya está vinculada a OTRA ficha. Desvincúlala antes de ejecutar; no se pisa.';
+    END IF;
+    UPDATE clientes SET id_persona = v_p12
+    WHERE id = v_c_cn1
+      AND (id_persona IS NULL OR id_persona = v_p12);
 
     -------------------------------------------------------------------------
     -- 9. Casos (10). Radicados SOLO por nextval('radicado_seq') (diseño §4):
@@ -709,6 +760,14 @@ BEGIN
         SELECT id INTO v_caso_s2 FROM casos WHERE titulo = 'Despido injustificado' AND id_firma = v_f_sur;
     END IF;
 
+    -- 9b. Distrito demo (V9): el caso N2 es de 'Santa Marta', el mismo
+    --     distrito de cobertura de los abogados de Norte (§6), para
+    --     probar la asignación por distrito. Solo si está NULL: un
+    --     valor distinto puesto a mano no se pisa.
+    UPDATE casos SET distrito_judicial = 'Santa Marta'
+    WHERE id = v_caso_n2
+      AND distrito_judicial IS NULL;
+
     -------------------------------------------------------------------------
     -- 10. Vínculos (12). Primero los 10 Principal AUTORIZADO (uno por caso,
     --     como los crea CasoServiceImpl.crearVinculo). 'autorizado' (columna
@@ -832,7 +891,7 @@ BEGIN
     WHERE NOT EXISTS (SELECT 1 FROM agendas WHERE id_abogado = v_ab_p09 AND id_caso = v_caso_s3
                       AND id_tipo_agenda = v_tag_audiencia AND descripcion = 'Audiencia del proceso de custodia de menores.');
 
-    RAISE NOTICE 'Siembra completada: 2 firmas, 11 personas, 11 logins, 6 abogados, 2 equipo, 7 clientes, 10 casos, 12 vínculos, 11 agendas.';
+    RAISE NOTICE 'Siembra completada: 2 firmas, 12 personas, 12 logins, 6 abogados, 2 equipo, 7 clientes, 10 casos, 12 vínculos, 11 agendas.';
 END $$;
 
 -- ----------------------------------------------------------------------------
@@ -841,8 +900,8 @@ END $$;
 -- Conteos del demo (esperado entre paréntesis)
 SELECT 'firmas_demo'    AS tabla, COUNT(*) AS cantidad, 2  AS esperado FROM firmas WHERE nit IN ('9000000011','9000000022')
 UNION ALL SELECT 'firmas_total', COUNT(*), 3 FROM firmas
-UNION ALL SELECT 'personas_demo', COUNT(*), 11 FROM personas WHERE cc IN ('1000000001','1000000002','1000000003','1000000004','1000000005','1000000006','1000000007','1000000008','1000000009','1000000010','1000000011')
-UNION ALL SELECT 'logins_demo', COUNT(*), 11 FROM logins WHERE correo LIKE '%@lexdemo.local'
+UNION ALL SELECT 'personas_demo', COUNT(*), 12 FROM personas WHERE cc IN ('1000000001','1000000002','1000000003','1000000004','1000000005','1000000006','1000000007','1000000008','1000000009','1000000010','1000000011','2000000001')
+UNION ALL SELECT 'logins_demo', COUNT(*), 12 FROM logins WHERE correo LIKE '%@lexdemo.local'
 UNION ALL SELECT 'abogados_demo', COUNT(*), 6 FROM abogados WHERE id_persona IN (SELECT id FROM personas WHERE cc IN ('1000000004','1000000005','1000000006','1000000007','1000000008','1000000009'))
 UNION ALL SELECT 'equipo_demo', COUNT(*), 2 FROM equipo_abogados WHERE id_persona IN (SELECT id FROM personas WHERE cc IN ('1000000010','1000000011'))
 UNION ALL SELECT 'clientes_demo', COUNT(*), 7 FROM clientes WHERE identificacion IN ('2000000001','2000000002','2000000003','2000000004','2000000005','2000000006','2000000007') AND id_firma IN (SELECT id FROM firmas WHERE nit IN ('9000000011','9000000022'))
@@ -872,7 +931,21 @@ WHERE id > 1
   AND id_firma IN (SELECT id FROM firmas WHERE nit IN ('9000000011','9000000022'))
   AND (radicado_interno !~ '^\d{10}$' OR radicado_judicial !~ '^\d{23}$');
 
--- Cuentas de prueba sembradas (11 filas)
+-- Portal demo vinculado y distritos demo (1 fila cada uno; el distrito
+-- puede ser otro si se fijó a mano: la semilla solo rellena NULL)
+SELECT 'portal_cn1_vinculado' AS chequeo, COUNT(*) AS cantidad, 1 AS esperado
+FROM clientes c
+JOIN personas p ON p.id = c.id_persona
+WHERE c.identificacion = '2000000001' AND p.cc = '2000000001'
+UNION ALL SELECT 'abogados_norte_con_distrito', COUNT(*), 3 FROM abogados
+  WHERE id_persona IN (SELECT id FROM personas WHERE cc IN ('1000000004','1000000005','1000000006'))
+    AND distrito_judicial IS NOT NULL
+UNION ALL SELECT 'caso_n2_con_distrito', COUNT(*), 1 FROM casos
+  WHERE titulo = 'Reclamación salarial — exempleado'
+    AND id_firma IN (SELECT id FROM firmas WHERE nit = '9000000011')
+    AND distrito_judicial IS NOT NULL;
+
+-- Cuentas de prueba sembradas (12 filas)
 SELECT l.correo, r.nombre AS rol, p.nombre || ' ' || p.apellido AS persona,
        f.nombre AS firma
 FROM logins l

@@ -56,5 +56,10 @@ public record ClienteResponseDTO(
         String gradoEscolaridad,
 
         Integer idDiscapacidad,
-        String discapacidad
+        String discapacidad,
+
+        // Persona CLIENTE vinculada al portal (clientes.id_persona, V10);
+        // null = ficha sin login de portal. Permite verificar el vínculo
+        // tras PUT /api/clientes/{id}/persona-portal.
+        Integer idPersona
 ) {}

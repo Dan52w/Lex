@@ -6,7 +6,7 @@ plugins {
 
 group = "com.example"
 version = "0.0.1-SNAPSHOT"
-description = "LexCloud"
+description = "IusFolio"
 
 java {
     toolchain {
@@ -36,10 +36,13 @@ dependencies {
     implementation("org.postgresql:postgresql")
     implementation("org.flywaydb:flyway-core")
     implementation("org.flywaydb:flyway-database-postgresql")
-    // Fase 2A-1: exportación a Excel (.xlsx). Versión 5.3.0 verificada
-    // en Maven Central (POM con HTTP 200 el 8-dic-2026). Requiere además
-    // `poi` + `commons-io` transitivos, que Gradle resuelve solos.
-    implementation("org.apache.poi:poi-ooxml:5.3.0")
+    // Fase 2A-1: exportación a Excel (.xlsx) y documentos .docx.
+    // 5.5.1 (última 5.x en Maven Central, 30-nov-2025): corrige
+    // CVE-2025-31672 de poi-ooxml < 5.4.0 (validación de entradas ZIP
+    // duplicadas al parsear OOXML). No se salta a 6.0.0 (mayor, oct-2026)
+    // sin una revisión aparte. Requiere además `poi` + `commons-io`
+    // transitivos, que Gradle resuelve solos.
+    implementation("org.apache.poi:poi-ooxml:5.5.1")
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.13.0")
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.13.0")
     annotationProcessor("org.projectlombok:lombok")

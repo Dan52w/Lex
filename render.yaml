@@ -1,4 +1,4 @@
-# LexCloud — Blueprint de Render (Fase 3).
+# IusFolio — Blueprint de Render (Fase 3).
 #
 # Servicio web Docker (plan free) del backend. La base de datos NO se
 # declara aquí: vive fuera de Render (Supabase, pooler) y llega por

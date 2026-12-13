@@ -1,4 +1,4 @@
-# LexCloud — Rearmado de la base de datos (10-nov-2026)
+# IusFolio — Rearmado de la base de datos (10-nov-2026)
 
 Punto de partida del plan de Daniel: rearmar la BD desde cero, optimizada y
 alineada al código del commit `fdfb198` (rama `rearmado-fdfb198`).

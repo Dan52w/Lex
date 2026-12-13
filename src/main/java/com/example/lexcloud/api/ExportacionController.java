@@ -49,13 +49,13 @@ public class ExportacionController {
     @GetMapping("/casos.xlsx")
     public ResponseEntity<byte[]> exportarCasos() {
         byte[] bytes = exportacionService.exportarCasos();
-        return comoXlsx(bytes, "casos-lexcloud-" + LocalDate.now() + ".xlsx");
+        return comoXlsx(bytes, "casos-iusfolio-" + LocalDate.now() + ".xlsx");
     }
 
     @PostMapping(value = "/liquidaciones.xlsx", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<byte[]> exportarLiquidaciones(
             @Valid @RequestBody List<LiquidacionExportRequestDTO> lineas) {
         byte[] bytes = exportacionService.exportarLiquidaciones(lineas);
-        return comoXlsx(bytes, "liquidaciones-lexcloud-" + LocalDate.now() + ".xlsx");
+        return comoXlsx(bytes, "liquidaciones-iusfolio-" + LocalDate.now() + ".xlsx");
     }
 }

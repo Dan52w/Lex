@@ -1,4 +1,4 @@
-# LexCloud — plantilla repo-segura de configuración (Fase 3).
+# IusFolio — plantilla repo-segura de configuración (Fase 3).
 #
 # ESTE ARCHIVO NO TIENE SECRETOS: todos los valores sensibles son
 # placeholders ${...} resueltos por variables de entorno en tiempo de
@@ -11,7 +11,7 @@
 # (ver `fusion-fase3-s1-inventario.md`): al momento del push, el
 # `application.properties` trackeado debe reemplazarse por esta plantilla.
 
-spring.application.name=LexCloud
+spring.application.name=IusFolio
 
 # Puerto: Render inyecta PORT (por defecto 10000); en local cae a 8080.
 server.port=${PORT:8080}

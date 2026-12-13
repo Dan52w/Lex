@@ -1,4 +1,6 @@
-# LexCloud — Backend
+# IusFolio — Backend
+
+> Marca visible: **IusFolio** (antes LexCloud). El dominio, el paquete Java `com.example.lexcloud`, las propiedades `lexcloud.*`, el `iss`/`aud` JWT y los nombres de infraestructura se conservan a propósito.
 
 Gestor de casos para firmas de abogados en Colombia: casos, clientes,
 abogados y equipos, documentos con descarga mediada, agendas, baremo de
@@ -26,7 +28,7 @@ de agentes bajo su dirección (ver el historial de Git por lote y autor).
 | Web / seguridad | Spring WebMVC, Spring Security, JWT Bearer + `jti` + revocación (V6) |
 | Persistencia | Spring Data JPA / Hibernate (`ddl-auto=validate`), Flyway V1–V10, PostgreSQL |
 | Almacenamiento de documentos | Supabase Storage, descarga siempre mediada por el backend |
-| Excel | Apache POI 5.3.0 (`poi-ooxml`) |
+| Excel | Apache POI 5.5.1 (`poi-ooxml`) |
 | Tests | JUnit 5, Testcontainers (PostgreSQL), suite A4 de seguridad (12 tests en `A4SecurityIT`; 13 en total con `A4TokenExpiracionIT`) |
 
 Modelo de sesión canónico: **Bearer + `jti` + revocación**. El token vive
@@ -62,7 +64,7 @@ guardas por ficha (`verificarAccesoACasoComoCliente`, 404 neutro).
 
 ### Mapeo RBAC — oferta Workana
 
-| Rol LexCloud | Equivalente en la oferta |
+| Rol IusFolio | Equivalente en la oferta |
 |---|---|
 | `SUPER_ADMIN` | Gerencia Nacional (acceso global, sin firma) |
 | `ADMINISTRADOR` | Administración provincial (admin de su firma) |
@@ -71,7 +73,7 @@ guardas por ficha (`verificarAccesoACasoComoCliente`, 404 neutro).
 | `CLIENTE` | Cliente de la firma (solo portal, por ficha y vínculo) |
 
 La liquidación del baremo y la asignación por distrito son las piezas
-que la oferta pedía y LexCloud ya tiene: `GET
+que la oferta pedía y IusFolio ya tiene: `GET
 /api/baremos/liquidacion/caso/{id}?cuantia=…`, exportación a Excel y
 `POST /api/casos/{id}/asignar-por-distrito`. Quedaron fuera del alcance:
 LexNET, SEPA, mapas interactivos y módulo de pagos (ver la nota de

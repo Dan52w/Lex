@@ -42,7 +42,7 @@ dependencies {
     // duplicadas al parsear OOXML). No se salta a 6.0.0 (mayor, oct-2026)
     // sin una revisión aparte. Requiere además `poi` + `commons-io`
     // transitivos, que Gradle resuelve solos.
-    implementation("org.apache.poi:poi-ooxml:5.5.1")
+    implementation("org.apache.poi:poi-ooxml:6.0.0")
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.13.0")
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.13.0")
     annotationProcessor("org.projectlombok:lombok")
